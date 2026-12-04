@@ -92,16 +92,22 @@ All of this was checked by `test.mjs` in headless Chromium (output below):
   program can pass here and still fail `scalac`.
 * **Macros cannot expand.** A Scala 3 macro is compiled JVM bytecode that
   the compiler runs through a class loader, and there is no JVM here. Every
-  call of a macro is therefore an error on the call, "method twice in
-  object Mac is a macro, and macros are not supported by the in-browser
-  Scala compiler", and so is every macro annotation. Running reports it from
-  the patched `Inlines` (before it would expand the call). The editor
-  reports it from `ScalaService`, which looks for macro calls in the typed
-  trees: the interactive compiler stops after the typer, and an ordinary
-  `inline def m(...) = ${ impl(...) }` expands in the Inlining phase after
-  it, so the call would otherwise show nothing. (A `transparent inline`
-  macro expands during typing and reaches `Inlines` there too; the two
-  reports are at the same position and the reporter keeps one.) `inline`,
+  call of a macro is therefore an error on the call, and every macro
+  annotation an error on the annotation, worded the same in the editor and
+  when running: "Mac.twice is a macro, and macros cannot run in Light: its
+  Scala compiler runs in the browser, without the JVM that macros need"
+  ("@logged is a macro annotation, and ..."). The wording is in one place,
+  the patched `MacroClassLoader`. Running reports it from the patched
+  `Inlines` (before it would expand the call) and `MacroAnnotations`. The
+  editor reports it from `ScalaService`, which looks for macro calls and
+  annotations in the typed trees: the interactive compiler stops after the
+  typer, and an ordinary `inline def m(...) = ${ impl(...) }` expands in the
+  Inlining phase after it, so the call would otherwise show nothing. (A
+  `transparent inline` macro expands during typing and reaches `Inlines`
+  there too; the two reports are at the same position and the reporter
+  keeps one.) A macro called inside an `inline def` of your own is reported
+  there, in the `inline def`, not where that is called; the editor reports
+  it even when nothing calls the `inline def`. `inline`,
   `compiletime` operations, and given/implicit resolution are not macros and
   work.
 * **No dependencies.** The class path is the JDK subset plus the two Scala
@@ -569,12 +575,13 @@ The browser patch:
 
 * **Removes what needs a JVM:**
   * Profiler: always the no-op one (JMX, threads, files).
-  * Macro class loader: `null`.
+  * Macro class loader: `null`; `MacroClassLoader` also has the wording of
+    the "macros cannot run" errors.
   * Macro calls: `Inlines` reports, on the call, that macros are
     unsupported instead of expanding it (from the typer for a transparent
     macro, from the Inlining phase for the rest; the language server sees
     only the first and finds the rest itself, see above). The Splicer and
-    macro annotations report it too.
+    macro annotations (on the annotation) report it too.
   * Compiler plugins: none.
   * `Class.getResourceAsStream` and jar manifest reads: none.
   * `System.exit`, `Thread.dumpStack` and `java.util.logging`: replaced.
@@ -684,10 +691,11 @@ PASS  `Shou` offers Shouter from package tools, with `import tools.Shouter` afte
 PASS  a position past the end of a line answers for the end of that line  {"contents":{"kind":"markdown","value":"```scala\ncase class Point(x: Double, y: Double)\n```\n\nA point in the plane."}}
 PASS  a completion request without a document or position is refused as InvalidParams  {"code":-32602,"message":"expected textDocument.uri and a position { line, character } of non-negative integers"}
 PASS  deleting Geometry.scala makes Point and Util unresolved in Main.scala  ["Not found: Point - did you mean print?"]
-PASS  a call of an ordinary inline macro is an error on the call, saying macros are not supported  [{"range":{"start":{"line":2,"character":17},"end":{"line":2,"character":26}},"severity":1,"source":"scala3","message":"method twice in object Mac is a macro, and macros are not supported by the in-browser Scala compiler"}]
-PASS  a call of a transparent inline macro is one error on the call, saying macros are not supported  [{"range":{"start":{"line":2,"character":20},"end":{"line":2,"character":30}},"severity":1,"source":"scala3","message":"method twiceT in object Mac is a macro, and macros are not supported by the in-browser Scala compiler"}]
+PASS  a call of an ordinary inline macro is an error on the call, named as the source names it  [{"range":{"start":{"line":2,"character":17},"end":{"line":2,"character":26}},"severity":1,"source":"scala3","message":"Mac.twice is a macro, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need"}]
+PASS  a call of a transparent inline macro is one error on the call, worded the same  [{"range":{"start":{"line":2,"character":20},"end":{"line":2,"character":30}},"severity":1,"source":"scala3","message":"Mac.twiceT is a macro, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need"}]
 PASS  the file that defines the macros has no error  []
 PASS  an f-string and assert are no error  []
+PASS  a macro annotation is an error on the annotation, worded like a macro call's  [{"range":{"start":{"line":3,"character":2},"end":{"line":3,"character":9}},"severity":1,"source":"scala3","message":"@logged is a macro annotation, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need"}]
 PASS  a non-Scala project file is not compiled
 PASS  shutdown answers
 PASS  a request after shutdown is refused as InvalidRequest  {"code":-32600,"message":"textDocument/hover after shutdown"}
@@ -731,7 +739,8 @@ PASS  a prompt printed without a newline is visible when the program waits for i
 PASS  two lines read from stdin through the SharedArrayBuffer are summed  (3222 ms: Compiling@179ms Linking@1922ms Running@3074ms exit@3222ms) stdout="First number: Second number: Sum: 42\n" stderr=""
 PASS  a type error is reported on stderr with its position, and the exit code is non-zero  (2333 ms: Compiling@195ms exit@2333ms) exit=1 stderr="Main.scala:2:16: error: Found:    (\"five\" : String)\nRequired: Int\n  val n: Int = \"five\"\n               ^\n1 error found\n"
 PASS  a syntax error is reported on stderr, and the exit code is non-zero  stderr="Main.scala:2:11: error: unclosed string literal\n  println(\"unclosed\n          ^\n1 error found\n"
-PASS  a macro call is an error on the call, saying macros are not supported, and the exit code is non-zero  exit=1 stderr="Main.scala:2:15: error: method twice in object Mac is a macro, and macros are not supported by the in-browser Scala compiler\n  println(Mac.twice(21))\n              ^\n1 error found\n"
+PASS  a macro call is an error on the call, worded as in the editor, and the exit code is non-zero  exit=1 stderr="Main.scala:2:15: error: Mac.twice is a macro, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need\n  println(Mac.twice(21))\n              ^\n1 error found\n"
+PASS  a macro annotation is an error on the annotation, worded as in the editor, and the exit code is non-zero  exit=1 stderr="Main.scala:3:3: error: @logged is a macro annotation, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need\n  @logged def f(): Int = 1\n  ^\n1 error found\n"
 PASS  a program that loops forever runs until the worker is terminated, and the test goes on  (4263 ms, terminated 1 s after its first output) stdout="spinning\n"
 PASS  output printed before a long computation shows during it, a partial line included  stdout="start\nworking..."
 PASS  100000 printed lines arrive complete and in order, in few messages  (4424 ms) 173 messages for 588895 characters

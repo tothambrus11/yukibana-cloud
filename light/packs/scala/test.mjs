@@ -333,24 +333,38 @@ object Mac:
   transparent inline def twiceT(inline x: Int): Int = \${ twiceImpl('x) }
   def twiceImpl(x: Expr[Int])(using Quotes): Expr[Int] = '{ \$x * 2 }
 `;
-    const unsupported = (d) => /is a macro, and macros are not supported by the in-browser Scala compiler/.test(d.message);
+    const cannotRun = 'and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need';
     mark = (await lsp.log()).length;
     await lsp.notify('textDocument/didOpen', { textDocument: { uri: uri('Macros.scala'), languageId: 'scala', version: 1, text: MACROS } });
     await lsp.notify('textDocument/didOpen', { textDocument: { uri: uri('UseMacro.scala'), languageId: 'scala', version: 1, text: 'package demo\n\nval plain: Int = Mac.twice(3)\n' } });
     diags = await diagnostics('UseMacro.scala', (d) => d.length > 0, mark);
-    check('a call of an ordinary inline macro is an error on the call, saying macros are not supported',
-        diags?.length === 1 && unsupported(diags[0]) && diags[0].range.start.line === 2 && diags[0].range.start.character === 17, JSON.stringify(diags));
+    check('a call of an ordinary inline macro is an error on the call, named as the source names it',
+        diags?.length === 1 && diags[0].message === `Mac.twice is a macro, ${cannotRun}` && diags[0].range.start.line === 2 && diags[0].range.start.character === 17 && diags[0].range.end.character === 26, JSON.stringify(diags));
     mark = (await lsp.log()).length;
     await change('UseMacro.scala', 'package demo\n\nval expanded: Int = Mac.twiceT(3)\n');
     diags = await diagnostics('UseMacro.scala', (d) => d.length > 0, mark);
-    check('a call of a transparent inline macro is one error on the call, saying macros are not supported',
-        diags?.length === 1 && unsupported(diags[0]) && /twiceT/.test(diags[0].message) && diags[0].range.start.line === 2, JSON.stringify(diags));
+    check('a call of a transparent inline macro is one error on the call, worded the same',
+        diags?.length === 1 && diags[0].message === `Mac.twiceT is a macro, ${cannotRun}` && diags[0].range.start.line === 2, JSON.stringify(diags));
     const defining = (await lsp.log()).slice(mark).filter((m) => m.method === 'textDocument/publishDiagnostics' && m.params.uri === uri('Macros.scala')).at(-1);
     check('the file that defines the macros has no error', defining?.params.diagnostics.length === 0, JSON.stringify(defining?.params.diagnostics));
     mark = (await lsp.log()).length;
     await change('UseMacro.scala', 'package demo\n\nval s: String = f"${1.5}%.1f"\nval t: Unit = assert(s.nonEmpty)\n');
     diags = await diagnostics('UseMacro.scala', () => true, mark);
     check('an f-string and assert are no error', diags?.length === 0, JSON.stringify(diags?.map((d) => d.message)));
+    // A macro annotation: the error on the annotation, worded like a call's.
+    const ANNOTATION = `package demo
+import scala.annotation.{experimental, MacroAnnotation}
+import scala.quoted.*
+@experimental class logged extends MacroAnnotation:
+  def transform(using Quotes)(definition: quotes.reflect.Definition, companion: Option[quotes.reflect.Definition]): List[quotes.reflect.Definition] = List(definition)
+`;
+    mark = (await lsp.log()).length;
+    await lsp.notify('textDocument/didOpen', { textDocument: { uri: uri('Logged.scala'), languageId: 'scala', version: 1, text: ANNOTATION } });
+    await change('UseMacro.scala', 'package demo\nimport scala.annotation.experimental\n@experimental object O:\n  @logged def f(): Int = 1\n');
+    diags = await diagnostics('UseMacro.scala', (d) => d.length > 0, mark);
+    check('a macro annotation is an error on the annotation, worded like a macro call\'s',
+        diags?.length === 1 && diags[0].message === `@logged is a macro annotation, ${cannotRun}` && diags[0].range.start.line === 3 && diags[0].range.start.character === 2, JSON.stringify(diags));
+    await lsp.notify('textDocument/didClose', { textDocument: { uri: uri('Logged.scala') } });
     await lsp.notify('textDocument/didClose', { textDocument: { uri: uri('UseMacro.scala') } });
     await lsp.notify('textDocument/didClose', { textDocument: { uri: uri('Macros.scala') } });
 

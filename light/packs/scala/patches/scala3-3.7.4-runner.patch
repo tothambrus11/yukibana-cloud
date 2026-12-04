@@ -51,7 +51,7 @@
 @@ -54,41 +54,11 @@
      else
        debug.println(i"Expanding macro annotations of:\n$tree")
-       report.error("macro annotations are not supported by the in-browser Scala compiler", tree)
+       for annot <- tree.symbol.annotations if annot.isMacroAnnotation do report.error(MacroClassLoader.macroAnnotationError(annot.symbol), annot.tree.srcPos)
 -      return (List(tree), companion) // yukibana
 -      val macroInterpreter = new Interpreter(tree.srcPos, MacroClassLoader.fromContext)
 -

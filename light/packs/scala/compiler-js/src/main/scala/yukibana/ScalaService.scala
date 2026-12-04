@@ -16,6 +16,7 @@ import dotty.tools.dotc.classpath.VirtualDirectoryClassPath
 import dotty.tools.dotc.config.JavaPlatform
 import dotty.tools.dotc.core.Contexts.*
 import dotty.tools.dotc.core.Flags
+import dotty.tools.dotc.core.MacroClassLoader
 import dotty.tools.dotc.core.Mode
 import dotty.tools.dotc.core.Symbols.*
 import dotty.tools.dotc.core.Types.*
@@ -152,8 +153,9 @@ final class ScalaService(bundle: Int8Array) {
   }
 
   /** Reports an error on every call of a Scala 3 macro and every macro
-   *  annotation in `tree`, the typed tree of the context's compilation unit:
-   *  macros cannot expand in the browser (patched Inlines and MacroAnnotations).
+   *  annotation in `tree`, the typed tree of the context's compilation unit,
+   *  worded and placed as the patched Inlines and MacroAnnotations report it
+   *  when a program runs (MacroClassLoader has the wording).
    *  The interactive compiler stops after the typer and macros expand in the
    *  Inlining phase after it, so without this an ordinary macro call shows no
    *  diagnostic. A transparent macro call is expanded by the typer, where the
@@ -173,11 +175,11 @@ final class ScalaService(bundle: Int8Array) {
     new tpd.TreeTraverser {
       def traverse(t: tpd.Tree)(using Context): Unit = t match {
         case _: tpd.Apply | _: tpd.TypeApply | _: tpd.Select | _: tpd.Ident if isMacro(t.symbol) =>
-          report.error(s"${t.symbol.showLocated} is a macro, and macros are not supported by the in-browser Scala compiler", tpd.methPart(t).srcPos)
+          report.error(MacroClassLoader.macroCallError(t.symbol), tpd.methPart(t).srcPos)
           args(t).foreach(traverse)
         case t: tpd.MemberDef if t.symbol.exists =>
           for (a <- t.symbol.annotations if a.isMacroAnnotation)
-            report.error(s"@${a.symbol.name} is a macro annotation, and macros are not supported by the in-browser Scala compiler", a.tree.srcPos)
+            report.error(MacroClassLoader.macroAnnotationError(a.symbol), a.tree.srcPos)
           traverseChildren(t)
         case _ => traverseChildren(t)
       }
