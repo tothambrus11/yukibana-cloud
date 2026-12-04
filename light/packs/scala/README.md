@@ -371,7 +371,7 @@ esbuild into `sjslinker.js`) and `compiler-js/runtime` (only compiled; its
 IR goes into `sjsir.bin`); `scripts/sjsir-bundle.mjs` packs the library IR;
 `StripClasses.java` builds `classpath-sjs.bin`. The compiler needed one more,
 smaller patch for its later phases (`patches/scala3-3.7.4-runner.patch`, see
-[The patch](#the-patch-133-changed-lines-in-27-upstream-files)) and the
+[The patch](#the-patch-161-changed-lines-in-27-upstream-files)) and the
 Scala.js build of the IR's SHA-1 (`scalajs-ir_sjs1` sources), which the back
 end hashes classes with. A clean sbt build (cache `target/` deleted, downloads kept) of everything,
 compiler included, took **13 min** this time (load average 9-17 on 4 cores
@@ -542,7 +542,7 @@ sbt/coursier.
    sources (`scalajs-ir_sjs1`), because the JVM one wraps
    `MessageDigest("SHA-1")`, which Scala.js lacks.
 
-### The patch (133 changed lines in 27 upstream files)
+### The patch (161 changed lines in 27 upstream files)
 
 Each change is marked `yukibana:` in the source. There are two patch files:
 `scala3-3.7.4-browser.patch` (below) and `scala3-3.7.4-runner.patch`, which
