@@ -8,8 +8,7 @@
 // of another package with their import; hover with signature and Scaladoc
 // (a class as its declaration); go to definition across files; references
 // (a case class's construction included); deleting a file makes its uses
-// unresolved; what a
-// macro does here (nothing, or an error for a transparent one); a file that
+// unresolved; a macro call is an error on the call; a file that
 // imports ScalaCheck type-checks once its class path bundle is loaded, with
 // its hover, completion and type errors; malformed
 // requests and requests after shutdown are refused, not crashed on.
@@ -321,10 +320,11 @@ try {
     diags = await diagnostics('Main.scala', (d) => d.length > 0, mark);
     check('deleting Geometry.scala makes Point and Util unresolved in Main.scala', !!diags?.some((x) => /Not found: Point/.test(x.message)), JSON.stringify(diags?.map((d) => d.message)));
 
-    // Macros: the splice runs in the Inlining phase, which the interactive
-    // compiler never reaches, so an ordinary inline macro type-checks and is
-    // simply not expanded; a transparent one expands during typing and hits
-    // the patched Splicer's error.
+    // Macros cannot expand (they run as JVM code). Every call is an error on
+    // the call: an ordinary inline macro (which the interactive compiler,
+    // stopping after the typer, never expands) as much as a transparent one
+    // (which the typer expands). The file that defines the macro has none.
+    // An f-string and assert, inline but not macros, are no error.
     const MACROS = `package demo
 import scala.quoted.*
 
@@ -333,18 +333,26 @@ object Mac:
   transparent inline def twiceT(inline x: Int): Int = \${ twiceImpl('x) }
   def twiceImpl(x: Expr[Int])(using Quotes): Expr[Int] = '{ \$x * 2 }
 `;
+    const unsupported = (d) => /is a macro, and macros are not supported by the in-browser Scala compiler/.test(d.message);
     mark = (await lsp.log()).length;
     await lsp.notify('textDocument/didOpen', { textDocument: { uri: uri('Macros.scala'), languageId: 'scala', version: 1, text: MACROS } });
     await lsp.notify('textDocument/didOpen', { textDocument: { uri: uri('UseMacro.scala'), languageId: 'scala', version: 1, text: 'package demo\n\nval plain: Int = Mac.twice(3)\n' } });
-    diags = await diagnostics('UseMacro.scala', () => true, mark);
-    check('a use of an ordinary inline macro type-checks silently (it is never expanded)', diags?.length === 0, JSON.stringify(diags?.map((d) => d.message)));
-    // The error carries the splice's position, so it lands on the `${ ... }`
-    // in Macros.scala (line 5), not on the use.
+    diags = await diagnostics('UseMacro.scala', (d) => d.length > 0, mark);
+    check('a call of an ordinary inline macro is an error on the call, saying macros are not supported',
+        diags?.length === 1 && unsupported(diags[0]) && diags[0].range.start.line === 2 && diags[0].range.start.character === 17, JSON.stringify(diags));
     mark = (await lsp.log()).length;
     await change('UseMacro.scala', 'package demo\n\nval expanded: Int = Mac.twiceT(3)\n');
-    diags = await diagnostics('Macros.scala', (d) => d.length > 0, mark);
-    const unsupported = diags?.find((d) => /not supported by the in-browser Scala compiler/.test(d.message));
-    check('a use of a transparent inline macro reports, at its splice, that macros are not supported', unsupported?.range.start.line === 5, JSON.stringify(unsupported));
+    diags = await diagnostics('UseMacro.scala', (d) => d.length > 0, mark);
+    check('a call of a transparent inline macro is one error on the call, saying macros are not supported',
+        diags?.length === 1 && unsupported(diags[0]) && /twiceT/.test(diags[0].message) && diags[0].range.start.line === 2, JSON.stringify(diags));
+    const defining = (await lsp.log()).slice(mark).filter((m) => m.method === 'textDocument/publishDiagnostics' && m.params.uri === uri('Macros.scala')).at(-1);
+    check('the file that defines the macros has no error', defining?.params.diagnostics.length === 0, JSON.stringify(defining?.params.diagnostics));
+    mark = (await lsp.log()).length;
+    await change('UseMacro.scala', 'package demo\n\nval s: String = f"${1.5}%.1f"\nval t: Unit = assert(s.nonEmpty)\n');
+    diags = await diagnostics('UseMacro.scala', () => true, mark);
+    check('an f-string and assert are no error', diags?.length === 0, JSON.stringify(diags?.map((d) => d.message)));
+    await lsp.notify('textDocument/didClose', { textDocument: { uri: uri('UseMacro.scala') } });
+    await lsp.notify('textDocument/didClose', { textDocument: { uri: uri('Macros.scala') } });
 
     // ScalaCheck: loaded when a document names org.scalacheck.
     const loadsBefore = (await lsp.log()).filter((m) => m.method === 'yukibana/loading' && /^scalacheck-/.test(m.params.label)).length;

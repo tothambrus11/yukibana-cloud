@@ -21,6 +21,7 @@ import dotty.tools.dotc.core.Symbols.*
 import dotty.tools.dotc.core.Types.*
 import dotty.tools.dotc.interactive.{Completion, Interactive, InteractiveCompiler, SourceTree}
 import dotty.tools.dotc.interactive.Interactive.Include
+import dotty.tools.dotc.report
 import dotty.tools.dotc.reporting.*
 import dotty.tools.dotc.typer.ImportInfo.withRootImports
 import dotty.tools.dotc.util.{ParsedComment, Signatures, SourceFile, SourcePosition}
@@ -127,6 +128,7 @@ final class ScalaService(bundle: Int8Array) {
       val r = ctx.run.nn
       for (unit <- r.units ++ r.suspendedUnits; uri <- byPath.get(unit.source.file.path)) {
         val t = unit.tpdTree
+        reportMacroUses(t)(using ctx.fresh.setCompilationUnit(unit))
         cleanup(t)
         units(uri) = unit
         trees(uri) = topLevelTrees(t, unit.source)
@@ -147,6 +149,39 @@ final class ScalaService(bundle: Int8Array) {
       result(uri).push(diag(p.start, p.end, p.source, severity, d.message))
     }
     result
+  }
+
+  /** Reports an error on every call of a Scala 3 macro and every macro
+   *  annotation in `tree`, the typed tree of the context's compilation unit:
+   *  macros cannot expand in the browser (patched Inlines and MacroAnnotations).
+   *  The interactive compiler stops after the typer and macros expand in the
+   *  Inlining phase after it, so without this an ordinary macro call shows no
+   *  diagnostic. A transparent macro call is expanded by the typer, where the
+   *  patched Inlines reports the same error at the same position (the
+   *  method part of the call, `Mac.twice` of `Mac.twice(3)`); the reporter's
+   *  UniqueMessagePositions keeps one. Scala 2 macros are not
+   *  `inline` and are left to the typer, which handles them itself. */
+  private def reportMacroUses(tree: tpd.Tree)(using Context): Unit = {
+    import dotty.tools.dotc.transform.MacroAnnotations.isMacroAnnotation
+    def isMacro(sym: Symbol): Boolean = sym.exists && sym.is(Flags.Inline) && sym.is(Flags.Macro)
+    def args(t: tpd.Tree): List[tpd.Tree] = t match {
+      case tpd.Apply(fn, as) => args(fn) ++ as
+      case tpd.TypeApply(fn, _) => args(fn)
+      case tpd.Select(qual, _) => List(qual)
+      case _ => Nil
+    }
+    new tpd.TreeTraverser {
+      def traverse(t: tpd.Tree)(using Context): Unit = t match {
+        case _: tpd.Apply | _: tpd.TypeApply | _: tpd.Select | _: tpd.Ident if isMacro(t.symbol) =>
+          report.error(s"${t.symbol.showLocated} is a macro, and macros are not supported by the in-browser Scala compiler", tpd.methPart(t).srcPos)
+          args(t).foreach(traverse)
+        case t: tpd.MemberDef if t.symbol.exists =>
+          for (a <- t.symbol.annotations if a.isMacroAnnotation)
+            report.error(s"@${a.symbol.name} is a macro annotation, and macros are not supported by the in-browser Scala compiler", a.tree.srcPos)
+          traverseChildren(t)
+        case _ => traverseChildren(t)
+      }
+    }.traverse(tree)
   }
 
   private def diag(start: Int, end: Int, src: SourceFile, severity: Int, message: String): js.Object = {

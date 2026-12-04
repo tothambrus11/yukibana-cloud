@@ -181,6 +181,24 @@ index e97e73d..f6c9131 100644
                newStubSymbol(owner, name, CompilationUnitInfo(source))
              }
            }
+diff --git a/compiler/dotty/tools/dotc/inlines/Inlines.scala b/compiler/dotty/tools/dotc/inlines/Inlines.scala
+--- a/compiler/dotty/tools/dotc/inlines/Inlines.scala
++++ b/compiler/dotty/tools/dotc/inlines/Inlines.scala
+@@ -170,7 +170,13 @@
+           try bodyToInline(tree.symbol) // can typecheck the tree and thereby produce errors
+           catch case _: MissingInlineInfo =>
+             throw CyclicReference(ctx.owner)
+-        new InlineCall(tree).expand(body)
++        // yukibana: a macro runs as JVM code, which the browser build cannot load.
++        // Reported on the call, here, so that it is not only reported (by Splicer)
++        // on the splice in the file that defines the macro. After bodyToInline:
++        // typing the macro's body is what flags it Macro.
++        if tree.symbol.is(Macro) then
++          errorTree(tree, em"${tree.symbol.showLocated} is a macro, and macros are not supported by the in-browser Scala compiler", methPart(tree).srcPos)
++        else new InlineCall(tree).expand(body)
+       else
+         ctx.base.stopInlining = true
+         val (reason, setting) =
 diff --git a/compiler/dotty/tools/dotc/interactive/Completion.scala b/compiler/dotty/tools/dotc/interactive/Completion.scala
 index 7b2c597..25be711 100644
 --- a/compiler/dotty/tools/dotc/interactive/Completion.scala
