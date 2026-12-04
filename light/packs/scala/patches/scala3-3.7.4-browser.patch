@@ -144,10 +144,10 @@ index 63acfbe..e3eaa96 100644
            case x: String       => StringTag
            case x: Char         => CharTag
 diff --git a/compiler/dotty/tools/dotc/core/MacroClassLoader.scala b/compiler/dotty/tools/dotc/core/MacroClassLoader.scala
-index c4c41a4..38d7799 100644
+index c4c41a4..f56e41b 100644
 --- a/compiler/dotty/tools/dotc/core/MacroClassLoader.scala
 +++ b/compiler/dotty/tools/dotc/core/MacroClassLoader.scala
-@@ -12,16 +12,12 @@ object MacroClassLoader {
+@@ -12,16 +12,36 @@ object MacroClassLoader {
  
    /** Get the macro class loader */
    def fromContext(using Context): ClassLoader =
@@ -157,16 +157,41 @@ index c4c41a4..38d7799 100644
    /** Context with a cached macro class loader that can be accessed with `macroClassLoader` */
    def init(ctx: FreshContext): ctx.type =
 -    ctx.setProperty(MacroClassLoaderKey, makeMacroClassLoader(using ctx))
-+    ctx.setProperty(MacroClassLoaderKey, makeMacroClassLoader(using ctx).asInstanceOf[ClassLoader])
- 
+-
 -  private def makeMacroClassLoader(using Context): ClassLoader = trace("new macro class loader") {
 -    val entries = ClassPath.expandPath(ctx.settings.classpath.value, expandStar=true)
 -    val urls = entries.map(cp => java.nio.file.Paths.get(cp).toUri.toURL).toArray
 -    val out = Option(ctx.settings.outputDir.value.toURL) // to find classes in case of suspended compilation
 -    new java.net.URLClassLoader(urls ++ out.toList, getClass.getClassLoader)
 -  }
++    ctx.setProperty(MacroClassLoaderKey, makeMacroClassLoader(using ctx).asInstanceOf[ClassLoader])
++
 +  // yukibana: no class loading on Scala.js; macro expansion reports an error instead.
 +  private def makeMacroClassLoader(using Context): ClassLoader | Null = null
++
++  // yukibana: the wording of every "macros cannot run here" error, shared by
++  // Inlines, Splicer and MacroAnnotations here and by the language server.
++  private val cannotRun =
++    "and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need"
++
++  /** The error for a call of the macro `sym`, named as the source names it
++   *  (`Mac.twice`, or `twice` when defined at the top level). */
++  def macroCallError(sym: Symbols.Symbol)(using Context): String =
++    import NameOps.*, Symbols.*
++    val owner = sym.owner
++    val name =
++      if owner.is(Flags.Package) || owner.isPackageObject then sym.name.show
++      else s"${owner.name.stripModuleClassSuffix.show}.${sym.name.show}"
++    s"$name is a macro, $cannotRun"
++
++  /** The error for a use of the macro annotation class `cls`. */
++  def macroAnnotationError(cls: Symbols.Symbol)(using Context): String =
++    import Symbols.*
++    s"@${cls.name.show} is a macro annotation, $cannotRun"
++
++  /** The error for a splice that is about to run (a macro call that got past
++   *  `macroCallError`). */
++  def spliceError: String = s"This splice runs a macro, $cannotRun"
  }
 diff --git a/compiler/dotty/tools/dotc/core/unpickleScala2/Scala2Unpickler.scala b/compiler/dotty/tools/dotc/core/unpickleScala2/Scala2Unpickler.scala
 index e97e73d..f6c9131 100644
@@ -181,6 +206,25 @@ index e97e73d..f6c9131 100644
                newStubSymbol(owner, name, CompilationUnitInfo(source))
              }
            }
+diff --git a/compiler/dotty/tools/dotc/inlines/Inlines.scala b/compiler/dotty/tools/dotc/inlines/Inlines.scala
+index 59386dd..81882d4 100644
+--- a/compiler/dotty/tools/dotc/inlines/Inlines.scala
++++ b/compiler/dotty/tools/dotc/inlines/Inlines.scala
+@@ -170,7 +170,13 @@ object Inlines:
+           try bodyToInline(tree.symbol) // can typecheck the tree and thereby produce errors
+           catch case _: MissingInlineInfo =>
+             throw CyclicReference(ctx.owner)
+-        new InlineCall(tree).expand(body)
++        // yukibana: a macro runs as JVM code, which the browser build cannot load.
++        // Reported on the call, here, so that it is not only reported (by Splicer)
++        // on the splice in the file that defines the macro. After bodyToInline:
++        // typing the macro's body is what flags it Macro.
++        if tree.symbol.is(Macro) then
++          errorTree(tree, MacroClassLoader.macroCallError(tree.symbol).toMessage, methPart(tree).srcPos)
++        else new InlineCall(tree).expand(body)
+       else
+         ctx.base.stopInlining = true
+         val (reason, setting) =
 diff --git a/compiler/dotty/tools/dotc/interactive/Completion.scala b/compiler/dotty/tools/dotc/interactive/Completion.scala
 index 7b2c597..25be711 100644
 --- a/compiler/dotty/tools/dotc/interactive/Completion.scala
@@ -317,14 +361,14 @@ index b4098ef..b311e8e 100644
          args.foreach(traverse)
        case tree => traverseChildren(tree)
 diff --git a/compiler/dotty/tools/dotc/transform/MacroAnnotations.scala b/compiler/dotty/tools/dotc/transform/MacroAnnotations.scala
-index fd90103..eb87d3a 100644
+index fd90103..17f543f 100644
 --- a/compiler/dotty/tools/dotc/transform/MacroAnnotations.scala
 +++ b/compiler/dotty/tools/dotc/transform/MacroAnnotations.scala
 @@ -53,6 +53,8 @@ object MacroAnnotations:
        (List(tree), companion)
      else
        debug.println(i"Expanding macro annotations of:\n$tree")
-+      report.error("macro annotations are not supported by the in-browser Scala compiler", tree)
++      for annot <- tree.symbol.annotations if annot.isMacroAnnotation do report.error(MacroClassLoader.macroAnnotationError(annot.symbol), annot.tree.srcPos)
 +      return (List(tree), companion) // yukibana
        val macroInterpreter = new Interpreter(tree.srcPos, MacroClassLoader.fromContext)
  
@@ -342,10 +386,18 @@ index 86acd00..6c51ea3 100644
          var clsMethods = clsMethodsCache.get(cls)
          if (clsMethods == null) {
 diff --git a/compiler/dotty/tools/dotc/transform/Splicer.scala b/compiler/dotty/tools/dotc/transform/Splicer.scala
-index 9e60ece..6d2adc9 100644
+index 9e60ece..9cda1b5 100644
 --- a/compiler/dotty/tools/dotc/transform/Splicer.scala
 +++ b/compiler/dotty/tools/dotc/transform/Splicer.scala
-@@ -50,21 +50,8 @@ object Splicer {
+@@ -17,6 +17,7 @@ import dotty.tools.dotc.core.Symbols.*
+ import dotty.tools.dotc.core.Denotations.staticRef
+ import dotty.tools.dotc.core.TypeErasure
+ import dotty.tools.dotc.core.Constants.Constant
++import dotty.tools.dotc.core.MacroClassLoader // yukibana: the error wording
+ 
+ import dotty.tools.dotc.quoted.Interpreter
+ 
+@@ -50,21 +51,8 @@ object Splicer {
        val macroOwner = newSymbol(owner, nme.MACROkw, Macro | Synthetic, defn.AnyType, coord = tree.span)
        try
          val sliceContext = SpliceScope.contextWithNewSpliceScope(splicePos.sourcePos).withOwner(macroOwner)
@@ -365,7 +417,7 @@ index 9e60ece..6d2adc9 100644
 -          }
 -        }.changeOwner(macroOwner, ctx.owner)
 +        // yukibana: macros are compiled JVM code; the browser build cannot run them.
-+        throw new StopInterpretation(em"macro expansion is not supported by the in-browser Scala compiler", splicePos)
++        throw new StopInterpretation(MacroClassLoader.spliceError.toMessage, splicePos)
        catch {
          case ex: CompilationUnit.SuspendException =>
            throw ex
