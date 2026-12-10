@@ -8,10 +8,14 @@ service worker's one-time reload) and serves the precompressed `.br`/`.gz`
 sibling of a file when the browser accepts it, which makes the language
 packs several times smaller to download. Standard library only.
 
-    python3 serve.py [folder] [--port 8080]
+    python3 serve.py [folder] [--port 8080] [--delay-ms 0]
+
+`--delay-ms` waits that long before every answer, standing in for a round
+trip to a data centre when measuring latency.
 """
 
 import argparse
+import time
 import functools
 import http.server
 import mimetypes
@@ -25,7 +29,11 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    delay = 0.0
+
     def end_headers(self):
+        if self.delay:
+            time.sleep(self.delay)
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -70,7 +78,9 @@ def main():
     parser.add_argument("folder", nargs="?", default=os.path.join(here, "app", "build"))
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--delay-ms", type=float, default=0)
     args = parser.parse_args()
+    Handler.delay = args.delay_ms / 1000
     handler = functools.partial(Handler, directory=args.folder)
     with http.server.ThreadingHTTPServer((args.bind, args.port), handler) as server:
         print(f"Serving {args.folder} at http://{args.bind}:{args.port}/")

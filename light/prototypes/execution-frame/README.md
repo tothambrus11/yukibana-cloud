@@ -3,7 +3,7 @@
 **The question.** Light will hold a session (cloud projects, GitHub), so
 nothing that a pack or a program runs may execute on Light's origin. Can
 every pack worker, not only the runners, move to a frame on another
-registrable domain (yukibana.run) without changing Monaco, the LSP client,
+registrable domain (`light.yukibana.run`) without changing Monaco, the LSP client,
 the run pool or the packs, and at what cost?
 
 **Answer: yes.** Light's JavaScript e2e (`app/tests/e2e.mjs javascript`)
@@ -17,7 +17,7 @@ messages through the frame's main thread.
 ## Design
 
 ```text
-light.yukibana.dev (session)            yukibana.run/frame/ (no cookie, no token)
+light.yukibana.dev (session)            light.yukibana.run/frame/ (no cookie, no token)
   WorkerFrame ── control port ───────▶  main.ts: spawn, stdin lines, terminate
   RemoteWorker ─ direct port (1/worker) ──────────▶ bootstrap (blob) ─▶ the pack's module
                                                          └─ nested workers stay in the frame
@@ -67,8 +67,9 @@ light.yukibana.dev (session)            yukibana.run/frame/ (no cookie, no token
 `latency.mjs` measures what a person waits for, in the real app with the
 JavaScript pack. It compares today's in-page build (`main`) with the frame
 build, three rounds each, and reports medians in ms. Every request to
-either site waits 15 ms, which stands in for a round trip to a nearby
-data centre: the measurement is meant to show what a revalidation costs.
+either site waits 15 ms (`--delay-ms 15` on both servers), which stands in
+for a round trip to a nearby data centre: the measurement is meant to show
+what a revalidation costs.
 "frame, warm runner" is the frame build with `warmRunner` on for
 JavaScript, which keeps a runner started ahead of each Run, as Haskell and
 Kotlin already do.
@@ -145,6 +146,9 @@ python3 ../../serve.py ../../app/build --port 8104 & node check.mjs
 node measure.mjs                                                  # starts its own servers
 node latency.mjs in-page=<URL of a main build> frame=http://127.0.0.1:8104
 ```
+
+For the latency table, serve both builds and the run site with
+`--delay-ms 15` (`serve.py` and `serve-run.py`).
 
 For `pnpm run dev`, run `serve-run.py` with its default ports.
 

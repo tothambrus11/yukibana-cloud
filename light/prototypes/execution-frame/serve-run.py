@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The run site for the execution frame prototype: serves frame/dist at
-/frame/ and the packs at /packs/, with the bootstrap beside every pack's
-files, and the headers an embedded, isolated frame needs. Standard library
-only; stands in for yukibana.run's Worker.
+/frame/ and the packs at /packs/, with the headers an embedded, isolated
+frame needs. Standard library only; stands in for light.yukibana.run's
+Worker.
 
-    python3 serve-run.py [--port 8103] [--hosts http://localhost:5173]
+    python3 serve-run.py [--port 8103] [--hosts http://localhost:5173] [--delay-ms 0]
 
 * /frame/ (index.html): COEP require-corp, CORP cross-origin, and CSP
   frame-ancestors naming --hosts, which are also written into the page's
@@ -13,6 +13,7 @@ only; stands in for yukibana.run's Worker.
   send it), CORP cross-origin and Access-Control-Allow-Origin: * (the host
   page reads a few pack files itself: tidy-checks.json, a HEAD probe).
 * no cookies, ever.
+* --delay-ms waits that long before every answer, as serve.py's does.
 """
 
 import argparse
@@ -20,6 +21,7 @@ import email.utils
 import http.server
 import json
 import os
+import time
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +35,7 @@ def under(root, rest):
     return path if path.startswith(os.path.abspath(root) + os.sep) and os.path.isfile(path) else None
 
 
-def handler(frame_dist, packs, hosts):
+def handler(frame_dist, packs, hosts, delay):
     class Run(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         disable_nagle_algorithm = True
@@ -55,6 +57,8 @@ def handler(frame_dist, packs, hosts):
                 self.wfile.write(body)
 
         def do_GET(self):
+            if delay:
+                time.sleep(delay)
             path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
             if path in ("/frame/", "/frame/index.html"):
                 with open(os.path.join(frame_dist, "index.html"), encoding="utf-8") as f:
@@ -96,9 +100,10 @@ def main():
     parser.add_argument("--hosts", default="http://localhost:5173,http://localhost:8000")
     parser.add_argument("--packs", default=os.path.join(LIGHT, "app", "static", "packs"))
     parser.add_argument("--frame", default=os.path.join(LIGHT, "frame", "dist"))
+    parser.add_argument("--delay-ms", type=float, default=0)
     args = parser.parse_args()
     hosts = [h for h in args.hosts.split(",") if h]
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler(os.path.abspath(args.frame), os.path.abspath(args.packs), hosts))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler(os.path.abspath(args.frame), os.path.abspath(args.packs), hosts, args.delay_ms / 1000))
     print(f"run site http://127.0.0.1:{args.port}/frame/ for {', '.join(hosts)}", flush=True)
     server.serve_forever()
 
