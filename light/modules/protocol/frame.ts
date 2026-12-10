@@ -32,13 +32,6 @@
 /** The data attribute the page's first `postMessage` to the frame carries, so the frame ignores any other message. */
 export const FRAME_HELLO = 'yukibana-frame';
 
-/**
- * The bootstrap module, beside the frame's page on the run site. Every
- * worker starts from it, so its `self.location` is the bootstrap's: a pack
- * finds its files from `import.meta.url` (packs/CONTRACT.md).
- */
-export const BOOTSTRAP_FILE = 'bootstrap.js';
-
 /** Page to frame, on the control port. */
 export type FrameRequest =
 	/**

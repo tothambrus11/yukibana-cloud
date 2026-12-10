@@ -19,7 +19,7 @@ messages through the frame's main thread.
 ```text
 light.yukibana.dev (session)            yukibana.run/frame/ (no cookie, no token)
   WorkerFrame ── control port ───────▶  main.ts: spawn, stdin lines, terminate
-  RemoteWorker ─ direct port (1/worker) ──────────▶ bootstrap.js ─▶ the pack's module
+  RemoteWorker ─ direct port (1/worker) ──────────▶ bootstrap (blob) ─▶ the pack's module
                                                          └─ nested workers stay in the frame
 ```
 
@@ -31,8 +31,9 @@ light.yukibana.dev (session)            yukibana.run/frame/ (no cookie, no token
 * **One direct `MessageChannel` per worker.** The page keeps one end. The
   frame passes the other to the worker's bootstrap, so the worker's traffic
   does not go through the frame's main thread.
-* **One bootstrap** (`frame/bootstrap.ts`, served at
-  `/frame/bootstrap.js`). Every worker starts from it. It points the
+* **One bootstrap** (`frame/bootstrap.ts`), built into `frame.js` and
+  started as a blob, so a worker's start fetches only the worker's own
+  module. Every worker starts from it. It points the
   global's `postMessage` at the port, dispatches the port's messages as
   `message` events on the global, holds the messages that arrive before the
   pack's module has loaded, and reports errors that nothing handled. It
@@ -61,7 +62,50 @@ light.yukibana.dev (session)            yukibana.run/frame/ (no cookie, no token
   `frame-ancestors`, and only the first host that connects. It starts only
   `.js` files under its own `packs/`, and treats a worker's replies as data.
 
-## Measured
+## Measured in the app
+
+`latency.mjs` measures what a person waits for, in the real app with the
+JavaScript pack. It compares today's in-page build (`main`) with the frame
+build, three rounds each, and reports medians in ms. Every request to
+either site waits 15 ms, which stands in for a round trip to a nearby
+data centre: the measurement is meant to show what a revalidation costs.
+"frame, warm runner" is the frame build with `warmRunner` on for
+JavaScript, which keeps a runner started ahead of each Run, as Haskell and
+Kotlin already do.
+
+| | in-page | frame | frame, warm runner |
+|---|---|---|---|
+| completion after `b.`, to the list shown | 105.5 | 105.6 | 105.3 |
+| hover, to the server's text shown | 10.8 | 10.5 | 12.4 |
+| edit to the error's marker | 209.7 | 210.7 | 210.5 |
+| Run to its first output, first run | 53.9 | 58.3 | 16.0 |
+| Run to its first output, later runs | 28.3 | 52.5 | 19.1 |
+| choosing JavaScript to its server running, first visit | 1258 | 712 | 831 |
+| reload to the server running | 893 | 767 | 745 |
+
+* **The language server costs nothing measurable**: the frame's extra
+  0.1 to 0.3 ms per message disappears in Monaco's and the server's own
+  time.
+* **Run pays for starting a worker.** Each Run starts a new JavaScript
+  runner. In the frame that worker is in another process, and its
+  `runner.js` is revalidated over the network, because the run site has
+  no service worker yet. Light's in-page build serves it from its service
+  worker. Building the bootstrap into `frame.js` already removed one
+  revalidation per run (later runs were at 63 ms before that). **A warm
+  runner removes the rest**: Run is then faster than in-page today.
+  The run site's own service worker, needed for offline use anyway,
+  removes the revalidation of a runner that is not warm.
+* **The server starts sooner from the frame.** The run site serves packs
+  straight from the HTTP cache. In-page, Light's service worker hashes
+  every pack file it serves (`verified-cache.ts`), the 3.5 MB TypeScript
+  included. The run site's service worker will have to do the same, so
+  expect the two to end up about equal.
+
+Without the delay, the order is the same and every difference is smaller:
+later runs take 25.9 ms in-page and 31.1 ms in the frame, and completion
+104.4 ms against 105.3 ms.
+
+## Measured with a worker that only echoes
 
 Chromium 141, headless, on a 4-core container. The host page is at
 127.0.0.1 and the run site at localhost, two sites, so the frame is out of
@@ -99,6 +143,7 @@ python3 serve-run.py --port 8103 --hosts http://127.0.0.1:8104 &
 (cd ../../app && APP_PORT=8104 node tests/e2e.mjs javascript)   # serves the build on 8104 itself
 python3 ../../serve.py ../../app/build --port 8104 & node check.mjs
 node measure.mjs                                                  # starts its own servers
+node latency.mjs in-page=<URL of a main build> frame=http://127.0.0.1:8104
 ```
 
 For `pnpm run dev`, run `serve-run.py` with its default ports.

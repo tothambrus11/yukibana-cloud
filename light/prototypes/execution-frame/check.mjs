@@ -12,8 +12,8 @@ import { createRequire } from 'node:module';
 // The app's Playwright (light/app: pnpm install), as its tests use it.
 const { chromium } = createRequire(new URL('../../app/package.json', import.meta.url))('playwright-core');
 
-const APP = 'http://127.0.0.1:8104';
-const RUN = 'http://localhost:8103';
+const APP = process.env.APP ?? 'http://127.0.0.1:8104';
+const RUN = process.env.RUN ?? 'http://localhost:8103';
 const PROGRAM = `
 console.log('origin ' + self.location.origin);
 console.log('isolated ' + self.crossOriginIsolated);
@@ -66,7 +66,7 @@ try {
 	const packs = requests.filter((u) => u.includes('/packs/'));
 	const onApp = packs.filter((u) => u.startsWith(APP));
 	check(packs.length > 0 && onApp.length === 0, `every pack file comes from the run site (${packs.length} requests, ${onApp.length} to the app: ${onApp.slice(0, 3).join(', ')})`);
-	check(requests.some((u) => u === `${RUN}/frame/bootstrap.js`), 'workers start from the one bootstrap, /frame/bootstrap.js');
+	check(!requests.some((u) => u.endsWith('/bootstrap.js')), 'a worker start fetches no bootstrap: it is a blob built into frame.js');
 } finally {
 	await browser.close();
 }

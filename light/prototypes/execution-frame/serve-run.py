@@ -16,6 +16,7 @@ only; stands in for yukibana.run's Worker.
 """
 
 import argparse
+import email.utils
 import http.server
 import json
 import os
@@ -66,8 +67,23 @@ def handler(frame_dist, packs, hosts):
                 found = under(packs, path[len("/packs/"):])
             if not found:
                 return self.send_error(404)
+            # Revalidation, as any real host offers it: with Cache-Control
+            # no-cache and no validator, the browser would download every
+            # pack file again in full on each worker start.
+            modified = int(os.path.getmtime(found))
+            since = self.headers.get("If-Modified-Since")
+            if since:
+                try:
+                    if int(email.utils.parsedate_to_datetime(since).timestamp()) >= modified:
+                        self.send_response(304)
+                        self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                except (TypeError, ValueError):
+                    pass
             with open(found, "rb") as f:
-                self.send(f.read(), found, {"Access-Control-Allow-Origin": "*"})
+                self.send(f.read(), found, {"Access-Control-Allow-Origin": "*", "Last-Modified": email.utils.formatdate(modified, usegmt=True)})
 
         do_HEAD = do_GET
 

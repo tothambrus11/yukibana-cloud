@@ -1,6 +1,6 @@
 /**
- * The bootstrap of every worker in the execution frame (protocol/frame.ts,
- * BOOTSTRAP_FILE). It makes the direct
+ * The bootstrap of every worker in the execution frame: frame.js starts each
+ * worker from it, as a blob of the run site's origin. It makes the direct
  * port from the page look like the worker's own port, then imports the
  * worker's module, which runs unchanged:
  *

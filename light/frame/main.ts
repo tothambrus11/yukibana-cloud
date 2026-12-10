@@ -5,7 +5,7 @@
  * connected:
  *
  * - starts each worker the host asks for, as a module worker of this
- *   origin, through the bootstrap beside this page, and hands the
+ *   origin, through the bootstrap (a blob of this origin), and hands the
  *   bootstrap the direct port the host sent (protocol/frame.ts);
  * - keeps each runner's current stdin buffer, which the runner's bootstrap
  *   made, and writes the lines the host sends into it;
@@ -17,7 +17,7 @@
  * nothing but that host's control port and its own workers, never a
  * BroadcastChannel or storage, which every program on this origin can write.
  */
-import { BOOTSTRAP_FILE, FRAME_HELLO, readBootstrapReply, readFrameRequest, type BootstrapMessage, type FrameReply, type FrameRequest } from '../modules/protocol/frame.ts';
+import { FRAME_HELLO, readBootstrapReply, readFrameRequest, type BootstrapMessage, type FrameReply, type FrameRequest } from '../modules/protocol/frame.ts';
 import { writeStdin } from '../modules/protocol/stdin.ts';
 
 /** One worker this frame started. */
@@ -31,6 +31,12 @@ interface Started {
 	/** Lines for runs whose buffer has not arrived yet, by run. */
 	waiting: Map<number, (string | null)[]>;
 }
+
+/** bootstrap.ts, bundled, as build.mjs writes it in. */
+declare const BOOTSTRAP_SOURCE: string;
+
+/** Every worker starts from this one blob, so a start fetches only the worker's own module. */
+const bootstrapUrl = URL.createObjectURL(new Blob([BOOTSTRAP_SOURCE], { type: 'text/javascript' }));
 
 const hosts: string[] = JSON.parse(document.querySelector('meta[name="yukibana-hosts"]')?.getAttribute('content') ?? '[]');
 const workers = new Map<number, Started>();
@@ -91,7 +97,7 @@ function refusal(url: string, port: MessagePort | undefined): string | null {
 }
 
 function spawn(request: Extract<FrameRequest, { op: 'spawn' }>, port: MessagePort, reply: (message: FrameReply) => void): void {
-	const worker = new Worker(new URL(BOOTSTRAP_FILE, location.href), { type: 'module', name: request.name });
+	const worker = new Worker(bootstrapUrl, { type: 'module', name: request.name });
 	const entry: Started = { worker, started: false, run: 0, buffer: null, waiting: new Map() };
 	workers.set(request.id, entry);
 	worker.onmessage = (e: MessageEvent<unknown>) => {
