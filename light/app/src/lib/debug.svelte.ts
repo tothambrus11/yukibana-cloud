@@ -13,12 +13,13 @@
  * (DAP's configurationDone), then runs to the first one.
  */
 import type { DebugChannel, DebugProgram } from '@yukibana/protocol';
+import { runSite, startPackWorker } from './workers';
 
 /** The workspace path of a project file in the program's debug info (packs/cpp: compiled in /workspace). */
 const ROOT = '/workspace/';
 
 /** Where the debugger's worker is: beside the page, as every pack (packs.ts). */
-const debuggerUrl = (): URL => new URL('packs/lldb/debugger.js', document.baseURI);
+const debuggerUrl = (): URL => new URL('packs/lldb/debugger.js', runSite());
 
 /** Whether the server answers `url` with 404; false when it cannot be asked. */
 async function missing(url: URL): Promise<boolean> {
@@ -105,7 +106,7 @@ export class Debugger {
 	/** Which session the worker's messages belong to; a replaced one's are dropped. */
 	#generation = 0;
 
-	constructor(private readonly makeWorker: () => Worker = () => new Worker(debuggerUrl(), { type: 'module' })) {}
+	constructor(private readonly makeWorker: () => Worker = () => startPackWorker(debuggerUrl(), 'lldb debugger')) {}
 
 	get active(): boolean {
 		const kind = this.status.kind;

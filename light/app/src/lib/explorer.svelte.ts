@@ -19,6 +19,7 @@ import type { Files } from './languages';
 import { appPacks } from './packs';
 import { ALL_KINDS, defaultOptions, viewOf, viewsOf, type ExploreKind } from './explore-views';
 import { viewSourceFor, type LineCode, type LineMap } from './explorer-map';
+import { startPackWorker } from './workers';
 
 /** What a view shows. */
 export interface ViewState {
@@ -300,7 +301,7 @@ export class Explorer {
 		const pack = this.host.pack();
 		if (!pack) return null;
 		const url = appPacks().url(pack, 'explorer.js');
-		const worker = new Worker(url, { type: 'module' });
+		const worker = startPackWorker(url, `${pack} explorer`);
 		this.worker = worker;
 		worker.onmessage = (e: MessageEvent<FromExplorer>) => {
 			if (this.worker === worker) this.receive(e.data);

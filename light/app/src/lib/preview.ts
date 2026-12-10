@@ -36,6 +36,7 @@ import { isFromPage, readFromRunner, type Page, type PreviewMessage, type ToPage
 import type { PackId } from '@yukibana/runtime';
 import type { Files } from './languages';
 import { appPacks } from './packs';
+import { startPackWorker } from './workers';
 
 /** How long the project must go without an edit before the page is rebuilt. */
 const RELOAD_DELAY_MS = 300;
@@ -376,7 +377,7 @@ export class Preview {
 		}
 		const url = appPacks().url(this.pack, 'runner.js');
 		if (!this.worker) {
-			const worker = new Worker(url, { type: 'module' });
+			const worker = startPackWorker(url, `${this.pack} preview`);
 			worker.onmessage = (e: MessageEvent<unknown>) => {
 				if (this.worker !== worker) return;
 				// Anything from the runner, its download progress included, shows it is alive.

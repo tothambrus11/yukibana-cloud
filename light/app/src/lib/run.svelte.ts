@@ -8,9 +8,10 @@
  * per snippet over the same pool.
  */
 import type { DebugChannel, DebugProgram, OutputStream, RunMode, RunnerOptions } from '@yukibana/protocol';
-import { RunnerPool, workerTransport, type RunEvent, type RunHandle, type RunState, type SessionSource } from '@yukibana/runtime';
+import { RunnerPool, type RunEvent, type RunHandle, type RunState, type SessionSource } from '@yukibana/runtime';
 import { AnsiStream } from './ansi';
 import type { Files } from './languages';
+import { runnerTransport } from './workers';
 
 /**
  * One stretch of terminal text in one style; consecutive text of one kind
@@ -90,7 +91,7 @@ export class Runner {
 	constructor(private readonly log: RunnerLog | null = null) {}
 
 	get #runners(): RunnerPool {
-		this.#pool ??= new RunnerPool({ transport: workerTransport() });
+		this.#pool ??= new RunnerPool({ transport: runnerTransport() });
 		return this.#pool;
 	}
 

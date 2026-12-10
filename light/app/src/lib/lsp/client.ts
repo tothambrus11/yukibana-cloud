@@ -30,6 +30,7 @@ import { CONFIGURE_METHOD, Connection, isLoadingProgress, isPartStatus, loadingD
 import * as c from '@yukibana/monaco';
 import { whenLanguage, type CallDirection } from './call-hierarchy';
 import { symbolRows, type SymbolRow } from './workspace-symbols';
+import { startPackWorker } from '../workers';
 
 /** Lifecycle of a client as the status bar shows it. */
 export type ClientState =
@@ -134,7 +135,7 @@ export class LanguageClient {
 
 	constructor(private readonly options: ClientOptions) {
 		this.serverUrl = options.serverUrl;
-		const worker = new Worker(options.serverUrl, { type: 'module', name: options.serverUrl.pathname });
+		const worker = startPackWorker(options.serverUrl, options.serverUrl.pathname);
 		this.connection = new Connection(
 			worker,
 			(error) => this.closed(error),

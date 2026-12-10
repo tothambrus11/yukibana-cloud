@@ -1,0 +1,9 @@
+{
+	// main.ts runs in a page, bootstrap.ts in a worker; both are checked
+	// with the DOM and worker globals, as modules/runtime is.
+	"extends": "../modules/tsconfig.base.json",
+	"compilerOptions": {
+		"lib": ["es2024", "DOM", "DOM.Iterable", "WebWorker"]
+	},
+	"include": ["main.ts", "bootstrap.ts"]
+}

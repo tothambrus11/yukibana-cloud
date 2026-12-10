@@ -10,8 +10,7 @@
  * app and a static docs site hold none, so their runners are in-page
  * workers ({@link workerTransport}); the course platform holds a teacher's
  * session, so its runners live in a frame on a separate registrable domain
- * (the framed transport, still to come). The session code is the same for
- * both.
+ * ({@link frameTransport}). The session code is the same for both.
  *
  * Two things belong to the transport rather than the session, because a
  * frame boundary is between them (D33):
@@ -26,7 +25,8 @@
  */
 import type { CancelMessage, RunMessage } from '../protocol/runner.ts';
 import { STDIN_BUFFER_BYTES, writeStdin } from '../protocol/stdin.ts';
-import { factoryFor, moduleWorkerFactory, startWorker, type PageContext, type SessionSource, type WorkerFactory } from './packs.ts';
+import { factoryFor, moduleWorkerFactory, startWorker, WORKER_FILES, type PageContext, type SessionSource, type WorkerFactory } from './packs.ts';
+import type { RemoteWorker, WorkerFrame } from './remote-worker.ts';
 
 /** A run message as a session sends it: without `stdin`, which the transport adds. */
 export type RunRequest = Omit<RunMessage, 'stdin'>;
@@ -145,7 +145,7 @@ export function workerTransport(options: WorkerTransportOptions = {}): RunnerTra
 		async start(source) {
 			const factory = options.factory ?? ('pack' in source ? factoryFor(source.locator, context.origin) : moduleWorkerFactory);
 			const started = await startWorker(source, 'runner', factory);
-			const handle = workerHandle(started.worker, started.url, 'pack' in source ? source.pack.name : source.name, stdin, schedule, () => live.delete(handle));
+			const handle = workerHandle(started.worker, started.url, 'pack' in source ? source.pack.name : source.name, localStdin(stdin), schedule, () => live.delete(handle));
 			live.add(handle);
 			return handle;
 		},
@@ -155,11 +155,52 @@ export function workerTransport(options: WorkerTransportOptions = {}): RunnerTra
 	};
 }
 
-/** A {@link RunnerHandle} over a module worker of the page. */
-function workerHandle(worker: Worker, url: URL | null, name: string, stdin: boolean, schedule: Schedule, gone: () => void): RunnerHandle {
+/**
+ * Where a runner's standard input is made and written. {@link next} is
+ * called for every run message, before it is posted, and returns the buffer
+ * to put in it: a new one beside an in-page runner, null where there is
+ * none or where the far side makes it (a framed runner's bootstrap does).
+ * {@link write} answers the current run's request.
+ */
+interface StdinSide {
+	next(): SharedArrayBuffer | null;
+	write(line: string | null): void;
+}
+
+/** Standard input beside an in-page runner: a new buffer for every run when `enabled` (the page is isolated), none otherwise. */
+function localStdin(enabled: boolean): StdinSide {
+	let buffer: SharedArrayBuffer | null = null;
+	return {
+		// A new buffer for every run: a reused runner must not find the
+		// last run's state word (CONTRACT.md: "a new stdin buffer").
+		next: () => (buffer = enabled ? new SharedArrayBuffer(STDIN_BUFFER_BYTES) : null),
+		write(line) {
+			if (buffer !== null) writeStdin(buffer, line);
+		},
+	};
+}
+
+/**
+ * Standard input of a runner in the execution frame: the run message goes
+ * with `stdin: null`, the worker's bootstrap makes the buffer, and lines go
+ * to the frame by the run's number, which counts run messages on both
+ * sides in the order they cross the one direct port (protocol/frame.ts).
+ */
+function frameStdin(worker: RemoteWorker): StdinSide {
+	let run = 0;
+	return {
+		next() {
+			run += 1;
+			return null;
+		},
+		write: (line) => worker.input(run, line),
+	};
+}
+
+/** A {@link RunnerHandle} over a module worker, the page's or the frame's (a {@link RemoteWorker} is shaped like one). */
+function workerHandle(worker: Worker, url: URL | null, name: string, stdin: StdinSide, schedule: Schedule, gone: () => void): RunnerHandle {
 	let pending: unknown[] = [];
 	let flushing: { cancel(): void } | null = null;
-	let buffer: SharedArrayBuffer | null = null;
 	let ended = false;
 	const flush = (): void => {
 		flushing?.cancel();
@@ -188,14 +229,11 @@ function workerHandle(worker: Worker, url: URL | null, name: string, stdin: bool
 				worker.postMessage(message);
 				return;
 			}
-			// A new buffer for every run: a reused runner must not find the
-			// last run's state word (CONTRACT.md: "a new stdin buffer").
-			buffer = stdin ? new SharedArrayBuffer(STDIN_BUFFER_BYTES) : null;
-			const run: RunMessage = { ...message, stdin: buffer };
+			const run: RunMessage = { ...message, stdin: stdin.next() };
 			worker.postMessage(run);
 		},
 		input(line) {
-			if (buffer !== null && !ended) writeStdin(buffer, line);
+			if (!ended) stdin.write(line);
 		},
 		terminate: end,
 	};
@@ -217,4 +255,42 @@ function workerHandle(worker: Worker, url: URL | null, name: string, stdin: bool
 		handle.onerror?.(typeof event.message === 'string' ? event.message : '');
 	});
 	return handle;
+}
+
+/**
+ * Runners in the execution frame on the run site (`frame`, opened by the
+ * host): for a host that holds credentials, or is same-site with one that
+ * does (H9). Each runner is a worker of the frame's origin, started through
+ * the frame's worker factory, talking to the page over its own port; its
+ * stdin buffer lives in the frame. A served pack must be on the frame's
+ * origin; a host-built worker (`{ worker }` source) cannot be framed and is
+ * refused with a RangeError.
+ *
+ * `context` and `stdin` are the frame's: until the frame has said it is
+ * ready, its isolation is taken to be the page's, which an `allow`ed frame
+ * inherits (remote-worker.ts).
+ */
+export function frameTransport(frame: WorkerFrame, options: { schedule?: Schedule } = {}): RunnerTransport {
+	const schedule = options.schedule ?? nextTask;
+	const live = new Set<RunnerHandle>();
+	return {
+		name: 'framed',
+		get context(): PageContext {
+			return { origin: frame.origin, crossOriginIsolated: frame.isolated };
+		},
+		get stdin(): boolean {
+			return frame.isolated;
+		},
+		async start(source) {
+			if (!('pack' in source)) throw new RangeError(`${source.name} was built into the page and cannot run in the execution frame`);
+			const url = await source.locator.file(source.pack.id, WORKER_FILES.runner);
+			const remote = frame.spawn(url, { name: `${source.pack.id} runner`, stdin: true });
+			const handle = workerHandle(remote, url, source.pack.name, frameStdin(remote), schedule, () => live.delete(handle));
+			live.add(handle);
+			return handle;
+		},
+		close() {
+			for (const handle of [...live]) handle.terminate();
+		},
+	};
 }

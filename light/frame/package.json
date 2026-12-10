@@ -1,0 +1,13 @@
+{
+  "name": "yukibana-frame",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The execution frame on the run site: starts the page's workers on another registrable domain (light/prototypes/execution-frame/README.md).",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

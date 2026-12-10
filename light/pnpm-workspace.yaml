@@ -8,6 +8,7 @@
 # modules/build.mjs), and the Hylo example takes them as `link:`s.
 packages:
   - app
+  - frame
   - examples/*
   - packs/*
 

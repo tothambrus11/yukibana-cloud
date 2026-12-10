@@ -14,11 +14,14 @@
  * - requirements.ts: what a pack's workers need from the page, and why a
  *   page that lacks it refuses them before anything is downloaded.
  *
- * Still to come: the frame messages (../README.md says the order). What it
- * promises, and may import, is in ./README.md and is enforced by
+ * - frame.ts: the execution frame's messages, between the page, the frame
+ *   on the run site and each worker's bootstrap.
+ *
+ * What it promises, and may import, is in ./README.md and is enforced by
  * ../boundaries.test.mjs and its own tsconfig.json.
  */
 export * from './connection.ts';
+export * from './frame.ts';
 export * from './loading.ts';
 export type * from './lsp.ts';
 export * from './requirements.ts';

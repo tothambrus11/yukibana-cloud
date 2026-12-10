@@ -136,7 +136,7 @@ export async function runLinux({ arch, program, files = [], args = [], env = {},
     if (!ARCHES.includes(arch)) return fail(`No VM for architecture ${arch}; supported: ${ARCHES.join(', ')}.`);
     if (!(program instanceof Uint8Array) || program.length < 4 || program[0] !== 0x7f || program[1] !== 0x45 || program[2] !== 0x4c || program[3] !== 0x46)
         return fail('The program is not an ELF executable.');
-    const baseUrl = new URL(base, typeof location === 'object' ? location.href : undefined);
+    const baseUrl = new URL(base, import.meta.url);
     const mark = (name, extra = {}) => post({ type: 'mark', name, ms: Math.round(performance.now() - t0), ...extra });
     const fetchResponse = async (path) => {
         const response = await fetch(new URL(path, baseUrl));

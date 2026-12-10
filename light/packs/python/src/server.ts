@@ -69,7 +69,7 @@ function reportLoading(label: string, loaded: number, total: number) {
  * number tells the two cases apart.
  */
 async function loadStubs(): Promise<TarResolver> {
-    const url = new URL(STUBS_FILE, self.location.href);
+    const url = new URL(STUBS_FILE, import.meta.url);
     const response = await fetch(url);
     if (!response.ok || !response.body) {
         throw new Error(`could not fetch ${url}: HTTP ${response.status}`);

@@ -80,7 +80,8 @@ const only = process.argv.slice(2);
 const languages = Object.keys(CASES).filter((l) => (only.length ? only.includes(l) : existsSync(join(build, 'packs', CASES[l].pack ?? l, 'server.js'))));
 const failures = [];
 
-const port = await new Promise((resolve) => {
+// APP_PORT: a fixed port, for a run site that must name the app's origin (light/prototypes/execution-frame).
+const port = process.env.APP_PORT ? Number(process.env.APP_PORT) : await new Promise((resolve) => {
 	const s = createServer().listen(0, () => {
 		const { port } = s.address();
 		s.close(() => resolve(port));

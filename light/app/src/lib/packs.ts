@@ -8,6 +8,7 @@
 import { PROTOCOL_MAJOR, type Requires } from '@yukibana/protocol';
 import { packIdOf, PackLocator, type PackId, type SessionSource, type UnpinnedPackLocator } from '@yukibana/runtime';
 import type { Language } from './languages';
+import { runSite } from './workers';
 
 let packs: UnpinnedPackLocator | null = null;
 
@@ -17,7 +18,7 @@ let packs: UnpinnedPackLocator | null = null;
  * where a prerendered page has no document.
  */
 export function appPacks(): UnpinnedPackLocator {
-	packs ??= PackLocator.unpinned(new URL('packs/', document.baseURI));
+	packs ??= PackLocator.unpinned(new URL('packs/', runSite()));
 	return packs;
 }
 

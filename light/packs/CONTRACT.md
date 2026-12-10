@@ -21,6 +21,11 @@ app/static/packs/<id>/    build output (git-ignored), served at /packs/<id>/
     ...                   anything else it fetches, relative to import.meta.url
 ```
 
+A worker finds its files from `import.meta.url` only, never from
+`self.location`: a host may start it through a bootstrap module at another
+URL (the execution frame, `light/frame/`), where `self.location` is the
+bootstrap's.
+
 Ids: `python`, `javascript`, `cpp`, `swift`, `scala`.
 
 ## Transport
