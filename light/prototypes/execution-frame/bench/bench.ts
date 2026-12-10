@@ -32,6 +32,26 @@ async function measure(kind: Kind, runSite: string) {
 		await next(worker);
 		pings.push(performance.now() - t);
 	}
+	const burstOf = async (op: string): Promise<number[]> => {
+		const times: number[] = [];
+		for (let r = 0; r < 15; r++) {
+			const t = performance.now();
+			const done = new Promise<void>((resolve) => {
+				const on = (e: MessageEvent) => {
+					if (e.data.op === 'end') {
+						worker.removeEventListener('message', on);
+						resolve();
+					}
+				};
+				worker.addEventListener('message', on);
+			});
+			worker.postMessage({ op, n: 1000 });
+			await done;
+			times.push(performance.now() - t);
+		}
+		return times;
+	};
+	const chunked = await burstOf('chunked');
 	const bursts: number[] = [];
 	for (let r = 0; r < 15; r++) {
 		const t = performance.now();
@@ -63,7 +83,7 @@ async function measure(kind: Kind, runSite: string) {
 		intact &&= returned.byteLength === 32 * 1024 * 1024 && new Uint8Array(returned)[returned.byteLength - 1] === 7;
 	}
 	worker.terminate();
-	return { kind, firstReply, ping: median(pings), pingP90: [...pings].sort((a, b) => a - b)[Math.floor(pings.length * 0.9)], burst: median(bursts), bytes32MB: median(bytes), detached, intact };
+	return { kind, firstReply, ping: median(pings), pingP90: [...pings].sort((a, b) => a - b)[Math.floor(pings.length * 0.9)], burst: median(bursts), chunked: median(chunked), bytes32MB: median(bytes), detached, intact };
 }
 
 (globalThis as unknown as { bench: unknown }).bench = { measure, isolated: crossOriginIsolated };

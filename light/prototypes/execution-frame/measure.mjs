@@ -21,7 +21,8 @@ const bench = join(here, 'bench');
 await build({ entryPoints: [join(bench, 'bench.ts')], outfile: join(bench, 'bench.js'), bundle: true, format: 'esm', target: 'es2022', logLevel: 'warning' });
 
 const HOST = 'http://127.0.0.1:8105';
-const RUN = 'http://localhost:8106/';
+// RUN_HOST=127.0.0.1 puts the run site on the host's site: the same-process control.
+const RUN = `http://${process.env.RUN_HOST ?? 'localhost'}:8106/`;
 const servers = [
 	spawn('python3', [join(here, '../../serve.py'), bench, '--port', '8105'], { stdio: 'ignore' }),
 	spawn('python3', [join(here, 'serve-run.py'), '--port', '8106', '--hosts', HOST, '--packs', join(bench, 'packs')], { stdio: 'ignore' }),
@@ -38,8 +39,8 @@ try {
 	// Interleaved, three rounds each, so neither kind gets the warm-up.
 	for (let round = 0; round < 3; round++) for (const kind of ['in-page', 'frame']) rows.push(await page.evaluate(([k, r]) => globalThis.bench.measure(k, r), [kind, RUN]));
 	const f = (n) => n.toFixed(2).padStart(7);
-	console.log('kind      first   ping  ping p90  burst1000  32MB  detached intact');
-	for (const r of rows) console.log(`${r.kind.padEnd(8)} ${f(r.firstReply)} ${f(r.ping)} ${f(r.pingP90)} ${f(r.burst)} ${f(r.bytes32MB)}  ${r.detached}     ${r.intact}`);
+	console.log('kind      first   ping  ping p90  burst1000 chunked  32MB  detached intact');
+	for (const r of rows) console.log(`${r.kind.padEnd(8)} ${f(r.firstReply)} ${f(r.ping)} ${f(r.pingP90)} ${f(r.burst)} ${f(r.chunked)} ${f(r.bytes32MB)}  ${r.detached}     ${r.intact}`);
 } finally {
 	await browser.close();
 	for (const s of servers) s.kill();
