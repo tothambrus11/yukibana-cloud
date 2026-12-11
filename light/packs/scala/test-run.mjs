@@ -9,7 +9,8 @@
 // error: on stderr, exit 1; (4) a program that loops forever: the page
 // terminates the worker; plus output that streams while the program never
 // yields, a flood of lines coalesced into few messages, end of file on stdin
-// (Ctrl-D, and no SharedArrayBuffer at all), an uncaught exception, an
+// (Ctrl-D, and no SharedArrayBuffer at all), a macro call (an error on the
+// call: macros cannot expand here), an uncaught exception, an
 // `object Main { def main }` entry, a project of four files, and ScalaCheck
 // properties (one holding, one falsified and shrunk; its bundles fetched only
 // for a project that names it). The sample runs first in a fresh
@@ -177,6 +178,22 @@ try {
     const SYNTAX = `@main def oops(): Unit =\n  println("unclosed\n`;
     const syntax = await runProgram({ 'Main.scala': SYNTAX }, 'Main.scala');
     check('a syntax error is reported on stderr, and the exit code is non-zero', syntax.exit === 1 && /error/.test(syntax.stderr), `stderr=${JSON.stringify(syntax.stderr)}`);
+    // A macro cannot expand (no JVM to run it): the error is on the call, in
+    // the file that calls it, not on the splice in the file that defines it.
+    const CANNOT_RUN = 'and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need';
+    const MACRO_DEF = `import scala.quoted.*\n\nobject Mac:\n  inline def twice(inline x: Int): Int = \${ twiceImpl('x) }\n  def twiceImpl(x: Expr[Int])(using Quotes): Expr[Int] = '{ \$x * 2 }\n`;
+    const MACRO_USE = `@main def useMacro(): Unit =\n  println(Mac.twice(21))\n`;
+    const macro = await runProgram({ 'Macros.scala': MACRO_DEF, 'Main.scala': MACRO_USE }, 'Main.scala');
+    check('a macro call is an error on the call, worded as in the editor, and the exit code is non-zero', macro.exit === 1 && macro.stdout === '' &&
+        macro.stderr.startsWith(`Main.scala:2:15: error: Mac.twice is a macro, ${CANNOT_RUN}\n`) && !/Macros\.scala/.test(macro.stderr),
+        `exit=${macro.exit} stderr=${JSON.stringify(macro.stderr)}`);
+
+    const ANNOTATION = `import scala.annotation.{experimental, MacroAnnotation}\nimport scala.quoted.*\n@experimental class logged extends MacroAnnotation:\n  def transform(using Quotes)(definition: quotes.reflect.Definition, companion: Option[quotes.reflect.Definition]): List[quotes.reflect.Definition] = List(definition)\n`;
+    const ANNOTATED = `import scala.annotation.experimental\n@experimental object O:\n  @logged def f(): Int = 1\n@experimental @main def annotated(): Unit = println(O.f())\n`;
+    const annotated = await runProgram({ 'Logged.scala': ANNOTATION, 'Main.scala': ANNOTATED }, 'Main.scala');
+    check('a macro annotation is an error on the annotation, worded as in the editor, and the exit code is non-zero', annotated.exit === 1 &&
+        annotated.stderr.startsWith(`Main.scala:3:3: error: @logged is a macro annotation, ${CANNOT_RUN}\n`),
+        `exit=${annotated.exit} stderr=${JSON.stringify(annotated.stderr)}`);
 
     // (4) A program that never ends: the page terminates the worker.
     const SPIN = `@main def spin(): Unit =\n  println("spinning")\n  var i = 0L\n  while true do i += 1\n`;

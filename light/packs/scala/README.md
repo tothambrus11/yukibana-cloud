@@ -90,20 +90,26 @@ All of this was checked by `test.mjs` in headless Chromium (output below):
   implementation of an abstract member (RefChecks), match exhaustivity
   (PatternMatcher), initialization checks, and some `PostTyper` checks. A
   program can pass here and still fail `scalac`.
-* **Macros cannot expand, and usually say nothing.** A Scala 3 macro is
-  compiled JVM bytecode that the compiler runs through a class loader, and
-  there is no JVM here. An ordinary `inline def m(...) = ${ impl(...) }` is
-  spliced in the Inlining phase, which the interactive compiler never runs
-  (Metals' presentation compiler does not either), so a use of it
-  type-checks against its declared type and **no diagnostic appears**; an
-  error the macro itself would report is missing. Only a `transparent inline`
-  macro, which expands during typing, reaches the patched Splicer and reports
-  "macro expansion is not supported by the in-browser Scala compiler", on
-  the `${ ... }` splice in the file that defines the macro (the position the
-  expansion carries), not on the use. The
-  test pins both behaviours. (An earlier version of this README claimed every
-  macro reported that error; it does not.) `inline`, `compiletime`
-  operations, and given/implicit resolution are not macros and work.
+* **Macros cannot expand.** A Scala 3 macro is compiled JVM bytecode that
+  the compiler runs through a class loader, and there is no JVM here. Every
+  call of a macro is therefore an error on the call, and every macro
+  annotation an error on the annotation, worded the same in the editor and
+  when running: "Mac.twice is a macro, and macros cannot run in Light: its
+  Scala compiler runs in the browser, without the JVM that macros need"
+  ("@logged is a macro annotation, and ..."). The wording is in one place,
+  the patched `MacroClassLoader`. Running reports it from the patched
+  `Inlines` (before it would expand the call) and `MacroAnnotations`. The
+  editor reports it from `ScalaService`, which looks for macro calls and
+  annotations in the typed trees: the interactive compiler stops after the
+  typer, and an ordinary `inline def m(...) = ${ impl(...) }` expands in the
+  Inlining phase after it, so the call would otherwise show nothing. (A
+  `transparent inline` macro expands during typing and reaches `Inlines`
+  there too; the two reports are at the same position and the reporter
+  keeps one.) A macro called inside an `inline def` of your own is reported
+  there, in the `inline def`, not where that is called; the editor reports
+  it even when nothing calls the `inline def`. `inline`,
+  `compiletime` operations, and given/implicit resolution are not macros and
+  work.
 * **No dependencies.** The class path is the JDK subset plus the two Scala
   libraries. There is no build file, no coursier and no `//> using dep`.
 * **Not offered by the server:** formatting (scalafmt is a separate
@@ -221,7 +227,7 @@ fails at link time with Scala.js's own message on stderr, never silently):
   (use `scala.io.StdIn`). A program that compiles can therefore still fail to
   link, with a `link error: Referring to non-existent ...` on stderr.
 * **No macros** (as in the language server: they are JVM code the browser
-  cannot run), no dependencies but ScalaCheck (below), no `scala.concurrent.Await` (Scala.js cannot
+  cannot run; a macro call is a compile error on the call), no dependencies but ScalaCheck (below), no `scala.concurrent.Await` (Scala.js cannot
   block). The run ends when `main` returns, so asynchronous work still
   pending then (a `Future` callback, a timer) is cut off.
 * **One run per worker:** each Run starts a fresh worker, so the compiler and
@@ -365,7 +371,7 @@ esbuild into `sjslinker.js`) and `compiler-js/runtime` (only compiled; its
 IR goes into `sjsir.bin`); `scripts/sjsir-bundle.mjs` packs the library IR;
 `StripClasses.java` builds `classpath-sjs.bin`. The compiler needed one more,
 smaller patch for its later phases (`patches/scala3-3.7.4-runner.patch`, see
-[The patch](#the-patch-126-changed-lines-in-26-upstream-files)) and the
+[The patch](#the-patch-161-changed-lines-in-27-upstream-files)) and the
 Scala.js build of the IR's SHA-1 (`scalajs-ir_sjs1` sources), which the back
 end hashes classes with. A clean sbt build (cache `target/` deleted, downloads kept) of everything,
 compiler included, took **13 min** this time (load average 9-17 on 4 cores
@@ -536,7 +542,7 @@ sbt/coursier.
    sources (`scalajs-ir_sjs1`), because the JVM one wraps
    `MessageDigest("SHA-1")`, which Scala.js lacks.
 
-### The patch (126 changed lines in 26 upstream files)
+### The patch (161 changed lines in 27 upstream files)
 
 Each change is marked `yukibana:` in the source. There are two patch files:
 `scala3-3.7.4-browser.patch` (below) and `scala3-3.7.4-runner.patch`, which
@@ -569,10 +575,13 @@ The browser patch:
 
 * **Removes what needs a JVM:**
   * Profiler: always the no-op one (JMX, threads, files).
-  * Macro class loader: `null`.
-  * Splicer and macro annotations: report that macros are unsupported. Only
-    a transparent inline macro reaches this from the typer; the rest expand
-    in the Inlining phase, which does not run here (see above).
+  * Macro class loader: `null`; `MacroClassLoader` also has the wording of
+    the "macros cannot run" errors.
+  * Macro calls: `Inlines` reports, on the call, that macros are
+    unsupported instead of expanding it (from the typer for a transparent
+    macro, from the Inlining phase for the rest; the language server sees
+    only the first and finds the rest itself, see above). The Splicer and
+    macro annotations (on the annotation) report it too.
   * Compiler plugins: none.
   * `Class.getResourceAsStream` and jar manifest reads: none.
   * `System.exit`, `Thread.dumpStack` and `java.util.logging`: replaced.
@@ -645,7 +654,7 @@ Scala.js runtime, and this pack's own files.
 
 ## Test
 
-`npm install && node test.mjs` (after `./build.sh`) serves `app/static` over
+`pnpm install && node test.mjs` (after `./build.sh`) serves `app/static` over
 http, starts `server.js` as a module worker in Chromium
 (`/opt/pw-browsers/chromium`), and drives it as the app's client does. Last run (lines cut at 400 characters):
 
@@ -682,8 +691,11 @@ PASS  `Shou` offers Shouter from package tools, with `import tools.Shouter` afte
 PASS  a position past the end of a line answers for the end of that line  {"contents":{"kind":"markdown","value":"```scala\ncase class Point(x: Double, y: Double)\n```\n\nA point in the plane."}}
 PASS  a completion request without a document or position is refused as InvalidParams  {"code":-32602,"message":"expected textDocument.uri and a position { line, character } of non-negative integers"}
 PASS  deleting Geometry.scala makes Point and Util unresolved in Main.scala  ["Not found: Point - did you mean print?"]
-PASS  a use of an ordinary inline macro type-checks silently (it is never expanded)  []
-PASS  a use of a transparent inline macro reports, at its splice, that macros are not supported  {"range":{"start":{"line":5,"character":54},"end":{"line":5,"character":72}},"severity":1,"source":"scala3","message":"macro expansion is not supported by the in-browser Scala compiler"}
+PASS  a call of an ordinary inline macro is an error on the call, named as the source names it  [{"range":{"start":{"line":2,"character":17},"end":{"line":2,"character":26}},"severity":1,"source":"scala3","message":"Mac.twice is a macro, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need"}]
+PASS  a call of a transparent inline macro is one error on the call, worded the same  [{"range":{"start":{"line":2,"character":20},"end":{"line":2,"character":30}},"severity":1,"source":"scala3","message":"Mac.twiceT is a macro, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need"}]
+PASS  the file that defines the macros has no error  []
+PASS  an f-string and assert are no error  []
+PASS  a macro annotation is an error on the annotation, worded like a macro call's  [{"range":{"start":{"line":3,"character":2},"end":{"line":3,"character":9}},"severity":1,"source":"scala3","message":"@logged is a macro annotation, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need"}]
 PASS  a non-Scala project file is not compiled
 PASS  shutdown answers
 PASS  a request after shutdown is refused as InvalidRequest  {"code":-32600,"message":"textDocument/hover after shutdown"}
@@ -727,6 +739,8 @@ PASS  a prompt printed without a newline is visible when the program waits for i
 PASS  two lines read from stdin through the SharedArrayBuffer are summed  (3222 ms: Compiling@179ms Linking@1922ms Running@3074ms exit@3222ms) stdout="First number: Second number: Sum: 42\n" stderr=""
 PASS  a type error is reported on stderr with its position, and the exit code is non-zero  (2333 ms: Compiling@195ms exit@2333ms) exit=1 stderr="Main.scala:2:16: error: Found:    (\"five\" : String)\nRequired: Int\n  val n: Int = \"five\"\n               ^\n1 error found\n"
 PASS  a syntax error is reported on stderr, and the exit code is non-zero  stderr="Main.scala:2:11: error: unclosed string literal\n  println(\"unclosed\n          ^\n1 error found\n"
+PASS  a macro call is an error on the call, worded as in the editor, and the exit code is non-zero  exit=1 stderr="Main.scala:2:15: error: Mac.twice is a macro, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need\n  println(Mac.twice(21))\n              ^\n1 error found\n"
+PASS  a macro annotation is an error on the annotation, worded as in the editor, and the exit code is non-zero  exit=1 stderr="Main.scala:3:3: error: @logged is a macro annotation, and macros cannot run in Light: its Scala compiler runs in the browser, without the JVM that macros need\n  @logged def f(): Int = 1\n  ^\n1 error found\n"
 PASS  a program that loops forever runs until the worker is terminated, and the test goes on  (4263 ms, terminated 1 s after its first output) stdout="spinning\n"
 PASS  output printed before a long computation shows during it, a partial line included  stdout="start\nworking..."
 PASS  100000 printed lines arrive complete and in order, in few messages  (4424 ms) 173 messages for 588895 characters
