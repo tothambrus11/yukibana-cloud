@@ -44,7 +44,7 @@ import type * as monaco from 'monaco-editor';
  * read each entry's `why`, and the stand-in, against the new source, then
  * change this.
  */
-export const CHECKED_WITH = '0.57.0';
+export const CHECKED_WITH = '0.58.0';
 
 /** One export of an internal module, and what of it the adapter relies on. */
 export type InternalExport =

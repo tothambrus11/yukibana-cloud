@@ -454,7 +454,7 @@ test('a Monaco missing an internal, or with one renamed or changed, is refused w
 				'monaco-editor/editor/browser/services/bulkEditService ResourceEdit is not a class',
 				"no module 'themes' (monaco-editor/editor/standalone/common/themes) was passed",
 			]);
-			assert.match(error.message, /monaco-editor 0\.57\.0/);
+			assert.ok(error.message.includes(`monaco-editor ${CHECKED_WITH}`), error.message);
 			return true;
 		},
 	);

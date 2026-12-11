@@ -10,7 +10,7 @@ asks for them, so a language used once works offline ("Offline and
 installing").
 
 ```text
-app/                  SvelteKit 3 (Svelte 5, Vite 8, adapter-static), Monaco 0.57, dockview
+app/                  SvelteKit 3 (Svelte 5, Vite 8, adapter-static), Monaco 0.58, dockview
 modules/              @yukibana/protocol, runtime and monaco: what the app, packs and embeds share
 examples/             other hosts built on the modules, as another site would (hylo/: Hylo's compiler, many snippets)
 packs/CONTRACT.md     what a language pack is: a language server worker and a runner worker

@@ -5,7 +5,7 @@
  * selected language.
  *
  * Why not Monaco's own client (`monaco.lsp.MonacoLspClient`, checked in
- * monaco-editor 0.57.0):
+ * monaco-editor 0.58.0):
  *
  * - it sends `initialize` with `rootUri: null` and no `workspaceFolders`,
  *   and answers no `workspace/workspaceFolders`, so a server never learns

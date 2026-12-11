@@ -4,7 +4,7 @@
  * completions, symbols and the rest of what the editor integration
  * converts (`@yukibana/monaco`'s convert.ts). Types only; nothing here runs.
  *
- * They are LSP 3.17's structures under the names the specification gives
+ * They are LSP 3.18's structures under the names the specification gives
  * them, written out here rather than imported from
  * `vscode-languageserver-protocol`, so that protocol and the modules above
  * it depend on no npm package, a host installs them without one, and their
@@ -86,7 +86,11 @@ export interface Diagnostic {
 	severity?: DiagnosticSeverity;
 	code?: number | string;
 	source?: string;
-	message: string;
+	/**
+	 * Markup only to a client that offers `markupMessageSupport`, which
+	 * Yukibana does not: a server that sends it anyway is shown its text.
+	 */
+	message: string | MarkupContent;
 	tags?: readonly DiagnosticTag[];
 	relatedInformation?: readonly DiagnosticRelatedInformation[];
 	/** The server's own, handed back in a code action request; never read here. */
@@ -245,10 +249,20 @@ export interface SymbolInformation {
 	containerName?: string;
 }
 
+/**
+ * An edit that inserts a snippet with tab stops (`${1:name}`), sent only to
+ * a client that offers `snippetEditSupport`, which Yukibana does not.
+ */
+export interface SnippetTextEdit {
+	range: Range;
+	snippet: { kind: 'snippet'; value: string };
+	annotationId?: string;
+}
+
 /** A change to one document's text, made only if the document is at `version` (null: any). */
 export interface TextDocumentEdit {
 	textDocument: { uri: DocumentUri; version: number | null };
-	edits: readonly (TextEdit | AnnotatedTextEdit)[];
+	edits: readonly (TextEdit | AnnotatedTextEdit | SnippetTextEdit)[];
 }
 
 /** Create a file. */

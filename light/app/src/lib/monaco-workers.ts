@@ -1,7 +1,7 @@
 /**
  * Stands in for monaco-editor's `internal/common/workers.js` (see
  * vite.config.ts), which the JSON language service imports for
- * `createWebWorker`. The original (checked in monaco-editor 0.57.0) also
+ * `createWebWorker`. The original (checked in monaco-editor 0.58.0) also
  * imports, as side effects, every editor contribution `editor.main`
  * imports, `widget/diffEditor/diffEditor.contribution` among them. That
  * puts everything monaco.ts deliberately leaves out (the diff editor,

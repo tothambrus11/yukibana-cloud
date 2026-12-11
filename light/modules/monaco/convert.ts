@@ -187,7 +187,7 @@ export function toMarker(d: lsp.Diagnostic, uriOf: UriOf): monaco.editor.IMarker
 	});
 	return {
 		...toMonacoRange(d.range),
-		message: d.message,
+		message: typeof d.message === 'string' ? d.message : d.message.value,
 		severity: toMarkerSeverity(d.severity),
 		...(d.source !== undefined && { source: d.source }),
 		...(code !== undefined && { code }),
@@ -406,6 +406,8 @@ export function toDocumentHighlight(h: lsp.DocumentHighlight): monaco.languages.
  * A workspace edit as Monaco's, and what of it could not be carried. Only
  * text edits are: creating, renaming or deleting a file, and editing a
  * document `uriOf` answers null for, are each one entry of `unsupported`,
+ * and so is each snippet edit (which servers send only to a client that
+ * asks for them, and Yukibana does not),
  * a phrase that names the change and why (`create file:///a.hs (file
  * operations are not supported)`), for the caller to say rather than
  * drop. A caller that applies `edit` when `unsupported` is not empty
@@ -416,14 +418,17 @@ export function toWorkspaceEdit(edit: lsp.WorkspaceEdit, uriOf: UriOf): { edit: 
 	const edits: monaco.languages.IWorkspaceTextEdit[] = [];
 	const unsupported: string[] = [];
 	const outside = new Set<string>();
-	const add = (uri: lsp.DocumentUri, list: readonly lsp.TextEdit[]) => {
+	const add = (uri: lsp.DocumentUri, list: readonly (lsp.TextEdit | lsp.SnippetTextEdit)[]) => {
 		const resource = uriOf(uri);
 		if (!resource) {
 			if (!outside.has(uri)) unsupported.push(`edit ${uri} (not a file of this workspace)`);
 			outside.add(uri);
 			return;
 		}
-		for (const e of list) edits.push({ resource, textEdit: toTextEdit(e), versionId: undefined });
+		for (const e of list) {
+			if ('snippet' in e) unsupported.push(`snippet edit in ${uri} (snippet edits are not supported)`);
+			else edits.push({ resource, textEdit: toTextEdit(e), versionId: undefined });
+		}
 	};
 	if (edit.documentChanges) {
 		for (const change of edit.documentChanges) {

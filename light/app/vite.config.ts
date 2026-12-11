@@ -13,7 +13,7 @@ const isolation = {
 
 /**
  * Monaco's JSON service creates its worker with `internal/common/workers.js`,
- * which (in monaco-editor 0.57.0, the version checked) imports every editor
+ * which (in monaco-editor 0.58.0, the version checked) imports every editor
  * contribution as a side effect, `diffEditor.contribution` among them: that
  * bundles what monaco.ts leaves out and registers their services after the
  * editor's have started. It is replaced by src/lib/monaco-workers.ts, the
