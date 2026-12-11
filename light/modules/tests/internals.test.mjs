@@ -386,12 +386,15 @@ function fakeMonaco() {
 		constructor(editor) {
 			this.editor = editor;
 		}
-		insert(template, options) {
-			this.editor.snippets.push([template, options]);
+		insert(edits, options) {
+			this.editor.snippets.push([edits, options]);
 		}
 	}
 	// A stand-in that knows `${n:default}` and `$n` only.
 	class SnippetParser {
+		static escape(text) {
+			return text.replace(/[$}\\]/g, '\\$&');
+		}
 		parse(template) {
 			return { toString: () => template.replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\d+/g, '') };
 		}
@@ -563,14 +566,17 @@ test("a workspace edit's text edits are read from Monaco's classes, and one that
 	assert.throws(() => internals.textEditsOf({ edits: [text, { oldResource: undefined, newResource: 'new.py' }] }), /only text edits are supported, and this workspace edit has a ResourceFileEdit/);
 });
 
-test('a snippet goes into the open undo step of an editor that has the snippet contribution, and reads as its defaults as plain text', () => {
+test('snippet edits go to the editor\'s snippet contribution with no undo stops, a snippet reads as its defaults as plain text, and plain text escapes', () => {
 	const fake = fakeMonaco();
 	const internals = monacoInternals(fake.modules);
 	const editor = { snippets: [] };
-	assert.equal(internals.insertSnippet(editor, 'f(${1:x})'), true);
-	assert.deepEqual(editor.snippets, [['f(${1:x})', { undoStopBefore: false, undoStopAfter: false }]]);
-	assert.equal(internals.insertSnippet({}, 'f(${1:x})'), false);
+	const range = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 };
+	const edits = [{ range, template: 'f(${1:x})', keepWhitespace: false }];
+	internals.insertSnippet(editor, edits);
+	assert.deepEqual(editor.snippets, [[edits, { undoStopBefore: false, undoStopAfter: false }]]);
+	assert.throws(() => internals.insertSnippet({}, edits), /no snippet contribution/);
 	assert.equal(internals.snippetText('f(${1:x}, $2)'), 'f(x, )');
+	assert.equal(internals.snippetEscape('$x}'), '\\$x\\}');
 });
 
 test('a workspace edit goes through whichever bulk edit service Monaco has, as its own features do', async () => {

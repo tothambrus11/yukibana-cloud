@@ -977,21 +977,27 @@ async function kotlinImport(page, check) {
 /**
  * A snippet edit in a workspace edit (LSP 3.18's SnippetTextEdit, which the
  * client asks servers for) goes through the app's bulk edit service
- * (src/lib/workspace-edits.ts): in the focused editor it is inserted as a
- * snippet, its first tab stop selected and Tab going to the next; the same
- * edit with a plain edit is one undo step. The edit comes from a code
- * action registered here, which Monaco applies as any code action's.
+ * (src/lib/workspace-edits.ts): in the editor it was asked from it is
+ * inserted as a snippet, beside a plain edit that ends where it starts,
+ * its first tab stop selected and Tab going to the next; in another file
+ * it is its plain text; and all of it is one undo step. The edit comes
+ * from a code action registered here, which Monaco applies as any code
+ * action's.
  */
 async function snippetEdit(page, check) {
 	await openFile(page, 'main.js');
 	const before = await modelText(page, 'main.js');
+	const otherBefore = await modelText(page, 'geometry.js');
 	const applied = await page.evaluate(async () => {
 		const { monaco } = globalThis;
 		const editor = monaco.editor.getEditors().find((e) => e.getModel()?.uri.path === '/workspace/main.js');
 		if (!editor) return null;
 		const model = editor.getModel();
+		const other = monaco.editor.getModels().find((m) => m.uri.path === '/workspace/geometry.js');
 		const end = model.getFullModelRange().getEndPosition();
 		const at = { startLineNumber: end.lineNumber, startColumn: end.column, endLineNumber: end.lineNumber, endColumn: end.column };
+		// The file's last line, which ends where the snippet starts.
+		const last = { startLineNumber: end.lineNumber - 1, startColumn: 1, endLineNumber: end.lineNumber, endColumn: end.column };
 		const top = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 };
 		const kind = 'refactor.e2e.snippet';
 		const provider = monaco.languages.registerCodeActionProvider(model.getLanguageId(), {
@@ -1002,8 +1008,10 @@ async function snippetEdit(page, check) {
 						kind,
 						edit: {
 							edits: [
-								{ resource: model.uri, textEdit: { range: top, text: '// above\n' }, versionId: undefined },
 								{ resource: model.uri, textEdit: { range: at, text: '\nconst ${1:answer} = ${2:42};\n', insertAsSnippet: true }, versionId: undefined },
+								{ resource: model.uri, textEdit: { range: last, text: model.getValueInRange(last) + '// $1 stays\n' }, versionId: undefined },
+								{ resource: model.uri, textEdit: { range: top, text: '// above\n' }, versionId: undefined },
+								{ resource: other.uri, textEdit: { range: top, text: '// ${1:other}\n', insertAsSnippet: true }, versionId: undefined },
 							],
 						},
 					},
@@ -1020,10 +1028,12 @@ async function snippetEdit(page, check) {
 		return { selected: model.getValueInRange(editor.getSelection()) };
 	});
 	const after = await modelText(page, 'main.js');
+	const otherAfter = await modelText(page, 'geometry.js');
 	check(
-		applied?.selected === 'answer' && after === `// above\n${before}\nconst answer = 42;\n`,
-		`a snippet edit is inserted as a snippet in the focused editor, its first tab stop selected (${JSON.stringify(applied)}, ${JSON.stringify(after?.slice(-40))})`,
+		applied?.selected === 'answer' && after === `// above\n${before}// $1 stays\n\nconst answer = 42;\n`,
+		`a snippet edit is inserted as a snippet in the editor, after a plain edit ending where it starts, its first tab stop selected (${JSON.stringify(applied)}, ${JSON.stringify(after?.slice(-60))})`,
 	);
+	check(otherAfter === `// other\n${otherBefore}`, `a snippet edit of another file is its plain text (${JSON.stringify(otherAfter?.slice(0, 30))})`);
 	await page.keyboard.press('Tab');
 	const second = await page.evaluate(() => {
 		const editor = globalThis.monaco.editor.getEditors().find((e) => e.getModel()?.uri.path === '/workspace/main.js');
@@ -1033,9 +1043,16 @@ async function snippetEdit(page, check) {
 	await page.keyboard.press('Escape');
 	await page.keyboard.press('Control+z');
 	await page.waitForTimeout(300);
+	// Across two files, undo asks first (as after a rename).
+	const dialog = page.locator('dialog.app-dialog');
+	const asked = await dialog.waitFor({ timeout: 5_000 }).then(() => true, () => false);
+	if (asked) await dialog.locator('button', { hasText: /^Undo in 2 Files$/ }).click();
+	await page.waitForTimeout(300);
 	const undone = await modelText(page, 'main.js');
-	check(undone === before, `one Ctrl+Z undoes the plain edit and the snippet together (${JSON.stringify(undone?.slice(0, 40))})`);
+	const otherUndone = await modelText(page, 'geometry.js');
+	check(asked && undone === before && otherUndone === otherBefore, `one Ctrl+Z, Undo in 2 Files, undoes the whole edit, snippet and plain edits, in both files (${JSON.stringify(undone?.slice(0, 40))})`);
 	if (undone !== before) await setText(page, 'main.js', before);
+	if (otherUndone !== otherBefore) await setText(page, 'geometry.js', otherBefore);
 }
 
 /** Opens a project file from the explorer and waits for its tab. */

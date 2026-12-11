@@ -140,7 +140,7 @@ export const INTERNALS = {
 				kind: 'class',
 				statics: ['get'],
 				members: ['insert'],
-				why: "Inserts a snippet with its tab stops at the editor's selections, replacing what they select, as an accepted completion does; `insertSnippet` passes `undoStopBefore` and `undoStopAfter` false, so the insertion goes into the undo step already open (no `pushStackElement`). `get(editor)` is the editor's contribution, registered when this module is imported.",
+				why: "`insert(edits, options)` with an array of `{ range, template, keepWhitespace }` cancels any snippet session the editor is in, applies the edits as one `executeEdits` (positioned by Monaco from its own undo edits, so line endings and whitespace trims are its business) and starts the snippets' tab stops: what VS Code's bulk edit does with snippet edits (`SnippetController2.apply`). `undoStopBefore` and `undoStopAfter` false push no stack element, so the edits go into the undo step already open. A failure is caught and logged and changes nothing. `get(editor)` is the editor's contribution, registered when this module is imported.",
 			},
 		},
 	},
@@ -150,7 +150,8 @@ export const INTERNALS = {
 			SnippetParser: {
 				kind: 'class',
 				members: ['parse'],
-				why: "`new SnippetParser().parse(template).toString()` is a snippet's text with every tab stop at its default and every variable at its default or empty: what VS Code inserts for a snippet edit it does not insert as a snippet (`SnippetParser.asInsertText`, which standalone Monaco lacks).",
+				statics: ['escape'],
+				why: "`new SnippetParser().parse(template).toString()` is a snippet's text with every tab stop at its default and every variable at its default or empty: what VS Code inserts for a snippet edit it does not insert as a snippet (`SnippetParser.asInsertText`, which standalone Monaco lacks). `escape(text)` is a template that inserts `text` as it is.",
 			},
 		},
 	},
@@ -458,10 +459,10 @@ export interface InternalModules {
 	};
 	snippetController: {
 		SnippetController2: {
-			get(editor: monaco.editor.ICodeEditor): { insert(template: string, options: { undoStopBefore: boolean; undoStopAfter: boolean }): void } | null;
+			get(editor: monaco.editor.ICodeEditor): { insert(edits: readonly SnippetEdit[], options: { undoStopBefore: boolean; undoStopAfter: boolean }): void } | null;
 		};
 	};
-	snippetParser: { SnippetParser: new () => { parse(template: string): { toString(): string } } };
+	snippetParser: { SnippetParser: { new (): { parse(template: string): { toString(): string } }; escape(text: string): string } };
 	list: { IListService: ServiceId };
 	quickInput: { IQuickInputService: ServiceId };
 	commands: { ICommandService: ServiceId };
@@ -497,6 +498,14 @@ export interface TextEdit {
 	versionId: number | undefined;
 }
 
+/** One edit of a snippet insertion: `template` replaces `range`, its whitespace adjusted to the line unless `keepWhitespace`. */
+export interface SnippetEdit {
+	/** A `Range`, not a plain `IRange`: the snippet session calls its methods. */
+	range: monaco.Range;
+	template: string;
+	keepWhitespace: boolean;
+}
+
 /** What a host can do with Monaco's internals, through `monacoInternals`. */
 export interface MonacoInternals {
 	/**
@@ -516,14 +525,20 @@ export interface MonacoInternals {
 	 */
 	showMessage(editor: monaco.editor.ICodeEditor, text: string, position: monaco.IPosition): boolean;
 	/**
-	 * Inserts snippet `template` at `editor`'s selections, replacing what
-	 * they select, and starts its tab stops, without an undo stop of its
-	 * own: the insertion joins the model's open undo step. False, changing
-	 * nothing, for an editor without the snippet contribution.
+	 * Applies `edits` (not overlapping) to `editor`'s model as snippets,
+	 * ending any snippet session the editor is in and starting theirs,
+	 * with no undo stop of its own. Monaco catches a failure and changes
+	 * nothing; the model's version says which happened.
+	 *
+	 * - Requires: `editor` has a model and the snippet contribution (the
+	 *   host imported snippetController2), and an undo step over its model
+	 *   is open (`pushUndoStep`), which the edits join.
 	 */
-	insertSnippet(editor: monaco.editor.ICodeEditor, template: string): boolean;
+	insertSnippet(editor: monaco.editor.ICodeEditor, edits: readonly SnippetEdit[]): void;
 	/** Snippet `template`'s text with every tab stop and variable at its default (`${1:name}` is `name`). */
 	snippetText(template: string): string;
+	/** A snippet template that inserts `text` as it is. */
+	snippetEscape(text: string): string;
 	/** The list or tree that last had focus on the page, or null. */
 	focusedList(): FocusedList | null;
 	/** Whether `element`, of the references peek's tree, is one reference rather than a file. */
@@ -690,13 +705,16 @@ export function monacoInternals(modules: InternalModules): MonacoInternals {
 			controller?.showMessage(text, position);
 			return controller !== null;
 		},
-		insertSnippet(editor, template) {
+		insertSnippet(editor, edits) {
 			const controller = SnippetController2.get(editor);
-			controller?.insert(template, { undoStopBefore: false, undoStopAfter: false });
-			return controller !== null;
+			if (!controller) throw new Error('the editor has no snippet contribution: import snippetController2');
+			controller.insert(edits, { undoStopBefore: false, undoStopAfter: false });
 		},
 		snippetText(template) {
 			return new SnippetParser().parse(template).toString();
+		},
+		snippetEscape(text) {
+			return SnippetParser.escape(text);
 		},
 		focusedList() {
 			return list().lastFocusedList ?? null;
