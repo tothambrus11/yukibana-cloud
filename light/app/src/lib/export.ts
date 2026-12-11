@@ -1498,7 +1498,7 @@ function nodeBuild(id: 'javascript' | 'typescript'): BuildSystem {
 // ---- Web: Vite
 
 /** The Vite the app itself is built with (app/package.json). */
-const VITE_VERSION = '8.3.5';
+const VITE_VERSION = '8.4.0';
 /** The TypeScript of the JavaScript pack's language server, for `npm run typecheck`. */
 const TYPESCRIPT_VERSION = '6.0.3';
 
