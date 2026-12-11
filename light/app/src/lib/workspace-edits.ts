@@ -40,7 +40,7 @@
  * it sees any change: a `didChange` per file.
  */
 import * as monaco from 'monaco-editor/editor/editor.api';
-import type { BulkEditOptions, BulkEditResult, BulkEditService, Confirmation, DialogService, Prompt, PromptButton } from '@yukibana/monaco';
+import type { BulkEditOptions, BulkEditResult, BulkEditService, Confirmation, DialogService, Prompt, PromptButton, TextEdit } from '@yukibana/monaco';
 import { internals } from './monaco-internals';
 import { buttonLabel } from './undo-text';
 
@@ -65,18 +65,24 @@ export class WorkspaceBulkEditService implements BulkEditService {
 	 * version the model has left behind. The undo element is labelled with
 	 * the caller's words (the rename's "Renaming a to b"), which the undo
 	 * prompt quotes.
+	 *
+	 * Snippet edits (a language server's, or a code action's) are applied
+	 * as VS Code applies them: in the file of the caller's editor (else the
+	 * focused one), every edit of that file goes to Monaco's snippet session
+	 * at once, the plain ones escaped, so the snippets start their tab
+	 * stops; in any other file a snippet is its plain text. Either way all
+	 * of it is in the one undo step.
 	 */
 	async apply(editsIn: unknown, options?: BulkEditOptions): Promise<BulkEditResult> {
-		const byModel = new Map<monaco.editor.ITextModel, monaco.editor.IIdentifiedSingleEditOperation[]>();
+		const byModel = new Map<monaco.editor.ITextModel, TextEdit[]>();
 		for (const edit of internals.textEditsOf(editsIn)) {
 			const model = monaco.editor.getModel(edit.resource);
 			if (!model) throw new Error(`no such file: ${edit.resource.toString()}`);
 			if (typeof edit.versionId === 'number' && model.getVersionId() !== edit.versionId) throw new Error(`${edit.resource.toString()} changed in the meantime`);
-			const list = byModel.get(model) ?? [];
-			list.push({ range: monaco.Range.lift(edit.range), text: edit.text, forceMoveMarkers: true });
-			byModel.set(model, list);
+			byModel.set(model, [...(byModel.get(model) ?? []), edit]);
 		}
 		if (byModel.size === 0) return { ariaSummary: 'Made no edits', isApplied: false };
+		const target = options?.editor ?? monaco.editor.getEditors().find((e) => e.hasTextFocus());
 
 		// VS Code's BulkEditService prefers the quotable label, the one
 		// without quotes around the names, since the prompt quotes it.
@@ -91,9 +97,20 @@ export class WorkspaceBulkEditService implements BulkEditService {
 		try {
 			// Each model's edit stack appends to the open element pushed
 			// above, the last one in its stack, rather than starting its own.
-			for (const [model, ops] of byModel) {
-				model.pushEditOperations(null, ops, () => null);
-				count += ops.length;
+			for (const [model, edits] of byModel) {
+				count += edits.length;
+				if (target?.getModel() === model && edits.some((e) => e.snippet)) {
+					const version = model.getAlternativeVersionId();
+					internals.insertSnippet(target, edits.map((e) => ({ range: monaco.Range.lift(e.range), template: e.snippet ? e.text : internals.snippetEscape(e.text), keepWhitespace: !e.snippet })));
+					// Monaco's snippet session logs a failure and changes
+					// nothing: the edit still happens, as plain text.
+					if (model.getAlternativeVersionId() !== version) continue;
+				}
+				model.pushEditOperations(
+					null,
+					edits.map((e) => ({ range: monaco.Range.lift(e.range), text: e.snippet ? internals.snippetText(e.text) : e.text, forceMoveMarkers: true })),
+					() => null,
+				);
 			}
 		} finally {
 			element.close();

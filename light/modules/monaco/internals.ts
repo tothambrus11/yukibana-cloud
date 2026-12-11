@@ -44,7 +44,7 @@ import type * as monaco from 'monaco-editor';
  * read each entry's `why`, and the stand-in, against the new source, then
  * change this.
  */
-export const CHECKED_WITH = '0.57.0';
+export const CHECKED_WITH = '0.58.0';
 
 /** One export of an internal module, and what of it the adapter relies on. */
 export type InternalExport =
@@ -133,6 +133,28 @@ export const INTERNALS = {
 			},
 		},
 	},
+	snippetController: {
+		path: 'editor/contrib/snippet/browser/snippetController2',
+		exports: {
+			SnippetController2: {
+				kind: 'class',
+				statics: ['get'],
+				members: ['insert'],
+				why: "`insert(edits, options)` with an array of `{ range, template, keepWhitespace }` cancels any snippet session the editor is in, applies the edits as one `executeEdits` (positioned by Monaco from its own undo edits, so line endings and whitespace trims are its business) and starts the snippets' tab stops: what VS Code's bulk edit does with snippet edits (`SnippetController2.apply`). `undoStopBefore` and `undoStopAfter` false push no stack element, so the edits go into the undo step already open. A failure is caught and logged and changes nothing. `get(editor)` is the editor's contribution, registered when this module is imported.",
+			},
+		},
+	},
+	snippetParser: {
+		path: 'editor/contrib/snippet/browser/snippetParser',
+		exports: {
+			SnippetParser: {
+				kind: 'class',
+				members: ['parse'],
+				statics: ['escape'],
+				why: "`new SnippetParser().parse(template).toString()` is a snippet's text with every tab stop at its default and every variable at its default or empty: what VS Code inserts for a snippet edit it does not insert as a snippet (`SnippetParser.asInsertText`, which standalone Monaco lacks). `escape(text)` is a template that inserts `text` as it is.",
+			},
+		},
+	},
 	list: {
 		path: 'platform/list/browser/listService',
 		exports: {
@@ -212,7 +234,7 @@ export const INTERNALS = {
 			ResourceTextEdit: {
 				kind: 'class',
 				fields: ['resource', 'textEdit', 'versionId'],
-				why: 'One text edit of one file; `versionId` is the model version it was computed for, when known.',
+				why: "One text edit of one file; `versionId` is the model version it was computed for, when known, and `textEdit.insertAsSnippet` (the public IWorkspaceTextEdit's field, carried as is by `ResourceEdit.convert`) says its text is a snippet.",
 			},
 		},
 	},
@@ -304,7 +326,7 @@ export interface ThemeRule {
 /** One text edit of a workspace edit, as Monaco's own features hand it over. */
 export interface ResourceTextEdit {
 	readonly resource: monaco.Uri;
-	readonly textEdit: { range: monaco.IRange; text: string };
+	readonly textEdit: { range: monaco.IRange; text: string; insertAsSnippet?: boolean };
 	readonly versionId: number | undefined;
 }
 
@@ -435,6 +457,12 @@ export interface InternalModules {
 	messageController: {
 		MessageController: { get(editor: monaco.editor.ICodeEditor): { showMessage(message: string, position: monaco.IPosition): void } | null };
 	};
+	snippetController: {
+		SnippetController2: {
+			get(editor: monaco.editor.ICodeEditor): { insert(edits: readonly SnippetEdit[], options: { undoStopBefore: boolean; undoStopAfter: boolean }): void } | null;
+		};
+	};
+	snippetParser: { SnippetParser: { new (): { parse(template: string): { toString(): string } }; escape(text: string): string } };
 	list: { IListService: ServiceId };
 	quickInput: { IQuickInputService: ServiceId };
 	commands: { ICommandService: ServiceId };
@@ -462,9 +490,20 @@ export interface UndoFile {
 export interface TextEdit {
 	resource: monaco.Uri;
 	range: monaco.IRange;
+	/** The text, or with `snippet` a snippet template (`${1:name}`). */
 	text: string;
+	/** Whether `text` is a snippet to insert with its tab stops (Monaco's `insertAsSnippet`). */
+	snippet: boolean;
 	/** The model version the edit was computed for; undefined when the feature did not say. */
 	versionId: number | undefined;
+}
+
+/** One edit of a snippet insertion: `template` replaces `range`, its whitespace adjusted to the line unless `keepWhitespace`. */
+export interface SnippetEdit {
+	/** A `Range`, not a plain `IRange`: the snippet session calls its methods. */
+	range: monaco.Range;
+	template: string;
+	keepWhitespace: boolean;
 }
 
 /** What a host can do with Monaco's internals, through `monacoInternals`. */
@@ -485,6 +524,21 @@ export interface MonacoInternals {
 	 * contribution.
 	 */
 	showMessage(editor: monaco.editor.ICodeEditor, text: string, position: monaco.IPosition): boolean;
+	/**
+	 * Applies `edits` (not overlapping) to `editor`'s model as snippets,
+	 * ending any snippet session the editor is in and starting theirs,
+	 * with no undo stop of its own. Monaco catches a failure and changes
+	 * nothing; the model's version says which happened.
+	 *
+	 * - Requires: `editor` has a model and the snippet contribution (the
+	 *   host imported snippetController2), and an undo step over its model
+	 *   is open (`pushUndoStep`), which the edits join.
+	 */
+	insertSnippet(editor: monaco.editor.ICodeEditor, edits: readonly SnippetEdit[]): void;
+	/** Snippet `template`'s text with every tab stop and variable at its default (`${1:name}` is `name`). */
+	snippetText(template: string): string;
+	/** A snippet template that inserts `text` as it is. */
+	snippetEscape(text: string): string;
 	/** The list or tree that last had focus on the page, or null. */
 	focusedList(): FocusedList | null;
 	/** Whether `element`, of the references peek's tree, is one reference rather than a file. */
@@ -592,6 +646,8 @@ export function monacoInternals(modules: InternalModules): MonacoInternals {
 
 	const { StandaloneServices } = modules.standaloneServices;
 	const { MessageController } = modules.messageController;
+	const { SnippetController2 } = modules.snippetController;
+	const { SnippetParser } = modules.snippetParser;
 	const { SingleModelEditStackElement, MultiModelEditStackElement } = modules.editStack;
 	const { ResourceEdit, ResourceTextEdit } = modules.bulkEdit;
 
@@ -649,6 +705,17 @@ export function monacoInternals(modules: InternalModules): MonacoInternals {
 			controller?.showMessage(text, position);
 			return controller !== null;
 		},
+		insertSnippet(editor, edits) {
+			const controller = SnippetController2.get(editor);
+			if (!controller) throw new Error('the editor has no snippet contribution: import snippetController2');
+			controller.insert(edits, { undoStopBefore: false, undoStopAfter: false });
+		},
+		snippetText(template) {
+			return new SnippetParser().parse(template).toString();
+		},
+		snippetEscape(text) {
+			return SnippetParser.escape(text);
+		},
 		focusedList() {
 			return list().lastFocusedList ?? null;
 		},
@@ -671,7 +738,7 @@ export function monacoInternals(modules: InternalModules): MonacoInternals {
 					const kind = typeof edit === 'object' && edit !== null ? edit.constructor.name : typeof edit;
 					throw new Error(`only text edits are supported, and this workspace edit has a ${kind}`);
 				}
-				return { resource: edit.resource, range: edit.textEdit.range, text: edit.textEdit.text, versionId: edit.versionId };
+				return { resource: edit.resource, range: edit.textEdit.range, text: edit.textEdit.text, snippet: edit.textEdit.insertAsSnippet === true, versionId: edit.versionId };
 			});
 		},
 		pushUndoStep(label, code, files, group, source) {

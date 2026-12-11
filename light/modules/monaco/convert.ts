@@ -187,7 +187,7 @@ export function toMarker(d: lsp.Diagnostic, uriOf: UriOf): monaco.editor.IMarker
 	});
 	return {
 		...toMonacoRange(d.range),
-		message: d.message,
+		message: typeof d.message === 'string' ? d.message : d.message.value,
 		severity: toMarkerSeverity(d.severity),
 		...(d.source !== undefined && { source: d.source }),
 		...(code !== undefined && { code }),
@@ -410,20 +410,24 @@ export function toDocumentHighlight(h: lsp.DocumentHighlight): monaco.languages.
  * operations are not supported)`), for the caller to say rather than
  * drop. A caller that applies `edit` when `unsupported` is not empty
  * applies part of what the server meant. When an edit has both `changes`
- * and `documentChanges`, the latter is the edit, as LSP says.
+ * and `documentChanges`, the latter is the edit, as LSP says. A snippet
+ * edit is Monaco's text edit with `insertAsSnippet`.
  */
 export function toWorkspaceEdit(edit: lsp.WorkspaceEdit, uriOf: UriOf): { edit: { edits: monaco.languages.IWorkspaceTextEdit[] }; unsupported: string[] } {
 	const edits: monaco.languages.IWorkspaceTextEdit[] = [];
 	const unsupported: string[] = [];
 	const outside = new Set<string>();
-	const add = (uri: lsp.DocumentUri, list: readonly lsp.TextEdit[]) => {
+	const add = (uri: lsp.DocumentUri, list: readonly (lsp.TextEdit | lsp.SnippetTextEdit)[]) => {
 		const resource = uriOf(uri);
 		if (!resource) {
 			if (!outside.has(uri)) unsupported.push(`edit ${uri} (not a file of this workspace)`);
 			outside.add(uri);
 			return;
 		}
-		for (const e of list) edits.push({ resource, textEdit: toTextEdit(e), versionId: undefined });
+		for (const e of list) {
+			const textEdit = 'snippet' in e ? { range: toMonacoRange(e.range), text: e.snippet.value, insertAsSnippet: true } : toTextEdit(e);
+			edits.push({ resource, textEdit, versionId: undefined });
+		}
 	};
 	if (edit.documentChanges) {
 		for (const change of edit.documentChanges) {

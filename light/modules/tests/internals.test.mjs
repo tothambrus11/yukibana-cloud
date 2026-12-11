@@ -379,6 +379,26 @@ function fakeMonaco() {
 			this.editor.messages.push([message, position]);
 		}
 	}
+	class SnippetController2 {
+		static get(editor) {
+			return editor.snippets ? new SnippetController2(editor) : null;
+		}
+		constructor(editor) {
+			this.editor = editor;
+		}
+		insert(edits, options) {
+			this.editor.snippets.push([edits, options]);
+		}
+	}
+	// A stand-in that knows `${n:default}` and `$n` only.
+	class SnippetParser {
+		static escape(text) {
+			return text.replace(/[$}\\]/g, '\\$&');
+		}
+		parse(template) {
+			return { toString: () => template.replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\d+/g, '') };
+		}
+	}
 	class OneReference {}
 	class SingleModelEditStackElement {
 		constructor(label, code, model, selections) {
@@ -419,6 +439,8 @@ function fakeMonaco() {
 		notification: { INotificationService: ids.INotificationService },
 		dialogs: { IDialogService: ids.IDialogService },
 		messageController: { MessageController },
+		snippetController: { SnippetController2 },
+		snippetParser: { SnippetParser },
 		list: { IListService: ids.IListService },
 		quickInput: { IQuickInputService: ids.IQuickInputService },
 		commands: { ICommandService: ids.ICommandService },
@@ -454,7 +476,7 @@ test('a Monaco missing an internal, or with one renamed or changed, is refused w
 				'monaco-editor/editor/browser/services/bulkEditService ResourceEdit is not a class',
 				"no module 'themes' (monaco-editor/editor/standalone/common/themes) was passed",
 			]);
-			assert.match(error.message, /monaco-editor 0\.57\.0/);
+			assert.ok(error.message.includes(`monaco-editor ${CHECKED_WITH}`), error.message);
 			return true;
 		},
 	);
@@ -537,9 +559,24 @@ test("a workspace edit's text edits are read from Monaco's classes, and one that
 	const internals = monacoInternals(fake.modules);
 	const range = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 };
 	const text = { resource: 'a.py', textEdit: { range, text: 'y' }, versionId: 4 };
-	assert.deepEqual(internals.textEditsOf({ edits: [text] }), [{ resource: 'a.py', range, text: 'y', versionId: 4 }]);
-	assert.deepEqual(internals.textEditsOf([new fake.classes.ResourceTextEdit('b.py', { range, text: '' }, undefined)]), [{ resource: 'b.py', range, text: '', versionId: undefined }]);
+	assert.deepEqual(internals.textEditsOf({ edits: [text] }), [{ resource: 'a.py', range, text: 'y', snippet: false, versionId: 4 }]);
+	assert.deepEqual(internals.textEditsOf([new fake.classes.ResourceTextEdit('b.py', { range, text: '' }, undefined)]), [{ resource: 'b.py', range, text: '', snippet: false, versionId: undefined }]);
+	const snippet = { resource: 'c.py', textEdit: { range, text: '${1:x}', insertAsSnippet: true }, versionId: undefined };
+	assert.deepEqual(internals.textEditsOf({ edits: [snippet] }), [{ resource: 'c.py', range, text: '${1:x}', snippet: true, versionId: undefined }]);
 	assert.throws(() => internals.textEditsOf({ edits: [text, { oldResource: undefined, newResource: 'new.py' }] }), /only text edits are supported, and this workspace edit has a ResourceFileEdit/);
+});
+
+test('snippet edits go to the editor\'s snippet contribution with no undo stops, a snippet reads as its defaults as plain text, and plain text escapes', () => {
+	const fake = fakeMonaco();
+	const internals = monacoInternals(fake.modules);
+	const editor = { snippets: [] };
+	const range = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 };
+	const edits = [{ range, template: 'f(${1:x})', keepWhitespace: false }];
+	internals.insertSnippet(editor, edits);
+	assert.deepEqual(editor.snippets, [[edits, { undoStopBefore: false, undoStopAfter: false }]]);
+	assert.throws(() => internals.insertSnippet({}, edits), /no snippet contribution/);
+	assert.equal(internals.snippetText('f(${1:x}, $2)'), 'f(x, )');
+	assert.equal(internals.snippetEscape('$x}'), '\\$x\\}');
 });
 
 test('a workspace edit goes through whichever bulk edit service Monaco has, as its own features do', async () => {

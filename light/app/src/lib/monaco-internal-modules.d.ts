@@ -26,6 +26,12 @@ declare module 'monaco-editor/platform/dialogs/common/dialogs' {
 declare module 'monaco-editor/editor/contrib/message/browser/messageController' {
 	export const MessageController: InternalModules['messageController']['MessageController'];
 }
+declare module 'monaco-editor/editor/contrib/snippet/browser/snippetController2' {
+	export const SnippetController2: InternalModules['snippetController']['SnippetController2'];
+}
+declare module 'monaco-editor/editor/contrib/snippet/browser/snippetParser' {
+	export const SnippetParser: InternalModules['snippetParser']['SnippetParser'];
+}
 declare module 'monaco-editor/platform/list/browser/listService' {
 	export const IListService: InternalModules['list']['IListService'];
 }

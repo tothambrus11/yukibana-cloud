@@ -22,7 +22,7 @@ const uriOf = (uri) => (uri.startsWith(ROOT) ? model(uri) : null);
 const range = (sl, sc, el, ec) => ({ start: { line: sl, character: sc }, end: { line: el, character: ec } });
 const monacoRange = (sl, sc, el, ec) => ({ startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec });
 
-/** Monaco 0.57's enum values, as its editor.api.d.ts declares them. */
+/** Monaco 0.58's enum values, as its editor.api.d.ts declares them. */
 const Severity = { Hint: 1, Info: 2, Warning: 4, Error: 8 };
 const Kind = { Method: 0, Function: 1, Class: 5, Keyword: 17, Text: 18, TypeParameter: 24, Snippet: 28 };
 
@@ -75,6 +75,11 @@ test("a diagnostic's code, source, faded or struck-through tags and related plac
 
 test('a diagnostic with nothing more than a message and a range adds nothing else to its marker', () => {
 	assert.deepEqual(c.toMarker({ range: range(0, 0, 0, 3), message: 'bad' }, uriOf), { ...monacoRange(1, 1, 1, 4), message: 'bad', severity: Severity.Error });
+});
+
+test('a diagnostic whose message is markup, which no server should send Yukibana, shows the markup as text', () => {
+	const message = { kind: 'markdown', value: 'use `x`' };
+	assert.equal(c.toMarker({ range: range(0, 0, 0, 3), message }, uriOf).message, 'use `x`');
 });
 
 test("a server's plain text is shown as written, never read as Markdown, and code is fenced in its language", () => {
@@ -289,6 +294,31 @@ test('a file operation, or an edit of a file outside the workspace, is named as 
 	assert.deepEqual(edit.edits.map((e) => e.resource.model), [ROOT + 'Main.hs']);
 });
 
+test("a snippet edit is Monaco's text edit inserted as a snippet, beside the plain edits", () => {
+	const { edit, unsupported } = c.toWorkspaceEdit(
+		{
+			documentChanges: [
+				{
+					textDocument: { uri: ROOT + 'Main.hs', version: 1 },
+					edits: [
+						{ range: range(0, 0, 0, 1), snippet: { kind: 'snippet', value: '${1:x}' } },
+						{ range: range(1, 0, 1, 1), newText: 'y' },
+					],
+				},
+			],
+		},
+		uriOf,
+	);
+	assert.deepEqual(unsupported, []);
+	assert.deepEqual(
+		edit.edits.map((e) => e.textEdit),
+		[
+			{ range: monacoRange(1, 1, 1, 2), text: '${1:x}', insertAsSnippet: true },
+			{ range: monacoRange(2, 1, 2, 2), text: 'y' },
+		],
+	);
+});
+
 /** The host's command for a server's: a stand-in for one that runs it. */
 const commandOf = (cmd) => ({ id: 'run', title: cmd.title, arguments: [cmd] });
 
@@ -346,7 +376,7 @@ test("a code action's diagnostics become markers, and a bare command offered as 
 	assert.deepEqual(c.toCodeAction(command, uriOf, commandOf), { action: { title: 'Run tests', command: commandOf(command) }, unsupported: [] });
 });
 
-/** Monaco 0.57's CodeActionTriggerType. */
+/** Monaco 0.58's CodeActionTriggerType. */
 const CodeActionTrigger = { Invoke: 1, Auto: 2 };
 
 test('code actions a person asked for are sent as invoked, and those the lightbulb asks for as automatic', () => {

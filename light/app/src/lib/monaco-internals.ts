@@ -18,6 +18,8 @@ import { ILabelService } from 'monaco-editor/platform/label/common/label';
 import { INotificationService } from 'monaco-editor/platform/notification/common/notification';
 import { IDialogService } from 'monaco-editor/platform/dialogs/common/dialogs';
 import { MessageController } from 'monaco-editor/editor/contrib/message/browser/messageController';
+import { SnippetController2 } from 'monaco-editor/editor/contrib/snippet/browser/snippetController2';
+import { SnippetParser } from 'monaco-editor/editor/contrib/snippet/browser/snippetParser';
 import { IListService } from 'monaco-editor/platform/list/browser/listService';
 import { IQuickInputService } from 'monaco-editor/platform/quickinput/common/quickInput';
 import { ICommandService } from 'monaco-editor/platform/commands/common/commands';
@@ -38,6 +40,8 @@ export const internals = monacoInternals({
 	notification: { INotificationService },
 	dialogs: { IDialogService },
 	messageController: { MessageController },
+	snippetController: { SnippetController2 },
+	snippetParser: { SnippetParser },
 	list: { IListService },
 	quickInput: { IQuickInputService },
 	commands: { ICommandService },
