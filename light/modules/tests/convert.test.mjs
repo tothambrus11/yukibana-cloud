@@ -294,7 +294,7 @@ test('a file operation, or an edit of a file outside the workspace, is named as 
 	assert.deepEqual(edit.edits.map((e) => e.resource.model), [ROOT + 'Main.hs']);
 });
 
-test('a snippet edit, which no server should send Yukibana, is named as not made, and the plain edits beside it are kept', () => {
+test("a snippet edit is Monaco's text edit inserted as a snippet, beside the plain edits", () => {
 	const { edit, unsupported } = c.toWorkspaceEdit(
 		{
 			documentChanges: [
@@ -309,8 +309,14 @@ test('a snippet edit, which no server should send Yukibana, is named as not made
 		},
 		uriOf,
 	);
-	assert.deepEqual(unsupported, [`snippet edit in ${ROOT}Main.hs (snippet edits are not supported)`]);
-	assert.deepEqual(edit.edits.map((e) => e.textEdit.text), ['y']);
+	assert.deepEqual(unsupported, []);
+	assert.deepEqual(
+		edit.edits.map((e) => e.textEdit),
+		[
+			{ range: monacoRange(1, 1, 1, 2), text: '${1:x}', insertAsSnippet: true },
+			{ range: monacoRange(2, 1, 2, 2), text: 'y' },
+		],
+	);
 });
 
 /** The host's command for a server's: a stand-in for one that runs it. */

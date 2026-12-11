@@ -246,7 +246,7 @@ export class LanguageClient {
 					configuration: true,
 					workspaceFolders: true,
 					applyEdit: true,
-					workspaceEdit: { documentChanges: true },
+					workspaceEdit: { documentChanges: true, snippetEditSupport: true },
 					didChangeWatchedFiles: { dynamicRegistration: false },
 					semanticTokens: { refreshSupport: true },
 					codeLens: { refreshSupport: true },

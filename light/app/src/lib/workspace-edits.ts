@@ -44,6 +44,26 @@ import type { BulkEditOptions, BulkEditResult, BulkEditService, Confirmation, Di
 import { internals } from './monaco-internals';
 import { buttonLabel } from './undo-text';
 
+/**
+ * Where `op`'s text will be, as offsets, once `ops` (which include it, and
+ * do not overlap, as a model requires) are applied to `model`: its start,
+ * moved by every operation before it, and its text's length. An operation
+ * ending where `op` starts is before it when it comes first in `ops`, the
+ * order a model applies operations at one place in.
+ */
+function landing(model: monaco.editor.ITextModel, ops: readonly monaco.editor.IIdentifiedSingleEditOperation[], op: monaco.editor.IIdentifiedSingleEditOperation): { start: number; end: number } {
+	const range = monaco.Range.lift(op.range);
+	const from = model.getOffsetAt(range.getStartPosition());
+	const index = ops.indexOf(op);
+	let start = from;
+	ops.forEach((other, i) => {
+		const r = monaco.Range.lift(other.range);
+		const end = model.getOffsetAt(r.getEndPosition());
+		if (other !== op && (end < from || (end === from && i < index))) start += (other.text ?? '').length - (end - model.getOffsetAt(r.getStartPosition()));
+	});
+	return { start, end: start + (op.text ?? '').length };
+}
+
 /** The undo element's code when the caller gives none, as VS Code's. */
 const DEFAULT_CODE = 'undoredo.workspaceEdit';
 
@@ -65,18 +85,32 @@ export class WorkspaceBulkEditService implements BulkEditService {
 	 * version the model has left behind. The undo element is labelled with
 	 * the caller's words (the rename's "Renaming a to b"), which the undo
 	 * prompt quotes.
+	 *
+	 * A snippet edit (a language server's, or a code action's) is inserted
+	 * as VS Code inserts one: as a snippet, with its tab stops, in the
+	 * editor the edit is for (the caller's, or the focused one) when it is
+	 * that file's only snippet edit; anywhere else as the snippet's plain
+	 * text. Either way it is part of the same undo step.
 	 */
 	async apply(editsIn: unknown, options?: BulkEditOptions): Promise<BulkEditResult> {
 		const byModel = new Map<monaco.editor.ITextModel, monaco.editor.IIdentifiedSingleEditOperation[]>();
+		// Per file, its snippet edits: the template and its operation.
+		const snippets = new Map<monaco.editor.ITextModel, { template: string; op: monaco.editor.IIdentifiedSingleEditOperation }[]>();
 		for (const edit of internals.textEditsOf(editsIn)) {
 			const model = monaco.editor.getModel(edit.resource);
 			if (!model) throw new Error(`no such file: ${edit.resource.toString()}`);
 			if (typeof edit.versionId === 'number' && model.getVersionId() !== edit.versionId) throw new Error(`${edit.resource.toString()} changed in the meantime`);
 			const list = byModel.get(model) ?? [];
-			list.push({ range: monaco.Range.lift(edit.range), text: edit.text, forceMoveMarkers: true });
+			const op: monaco.editor.IIdentifiedSingleEditOperation = { range: monaco.Range.lift(edit.range), text: edit.text, forceMoveMarkers: true };
+			if (edit.snippet) {
+				op.text = internals.snippetText(edit.text);
+				snippets.set(model, [...(snippets.get(model) ?? []), { template: edit.text, op }]);
+			}
+			list.push(op);
 			byModel.set(model, list);
 		}
 		if (byModel.size === 0) return { ariaSummary: 'Made no edits', isApplied: false };
+		const target = options?.editor ?? monaco.editor.getEditors().find((e) => e.hasTextFocus());
 
 		// VS Code's BulkEditService prefers the quotable label, the one
 		// without quotes around the names, since the prompt quotes it.
@@ -92,8 +126,17 @@ export class WorkspaceBulkEditService implements BulkEditService {
 			// Each model's edit stack appends to the open element pushed
 			// above, the last one in its stack, rather than starting its own.
 			for (const [model, ops] of byModel) {
+				const [snippet, ...more] = snippets.get(model) ?? [];
+				const live = snippet !== undefined && more.length === 0 && target?.getModel() === model;
+				const at = live ? landing(model, ops, snippet.op) : null;
 				model.pushEditOperations(null, ops, () => null);
 				count += ops.length;
+				// The snippet's plain text is in; the snippet replaces it,
+				// tab stops and all, in the same undo step.
+				if (live && at) {
+					target.setSelection(monaco.Range.fromPositions(model.getPositionAt(at.start), model.getPositionAt(at.end)));
+					internals.insertSnippet(target, snippet.template);
+				}
 			}
 		} finally {
 			element.close();

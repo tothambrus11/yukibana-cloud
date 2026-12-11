@@ -406,13 +406,12 @@ export function toDocumentHighlight(h: lsp.DocumentHighlight): monaco.languages.
  * A workspace edit as Monaco's, and what of it could not be carried. Only
  * text edits are: creating, renaming or deleting a file, and editing a
  * document `uriOf` answers null for, are each one entry of `unsupported`,
- * and so is each snippet edit (which servers send only to a client that
- * asks for them, and Yukibana does not),
  * a phrase that names the change and why (`create file:///a.hs (file
  * operations are not supported)`), for the caller to say rather than
  * drop. A caller that applies `edit` when `unsupported` is not empty
  * applies part of what the server meant. When an edit has both `changes`
- * and `documentChanges`, the latter is the edit, as LSP says.
+ * and `documentChanges`, the latter is the edit, as LSP says. A snippet
+ * edit is Monaco's text edit with `insertAsSnippet`.
  */
 export function toWorkspaceEdit(edit: lsp.WorkspaceEdit, uriOf: UriOf): { edit: { edits: monaco.languages.IWorkspaceTextEdit[] }; unsupported: string[] } {
 	const edits: monaco.languages.IWorkspaceTextEdit[] = [];
@@ -426,8 +425,8 @@ export function toWorkspaceEdit(edit: lsp.WorkspaceEdit, uriOf: UriOf): { edit: 
 			return;
 		}
 		for (const e of list) {
-			if ('snippet' in e) unsupported.push(`snippet edit in ${uri} (snippet edits are not supported)`);
-			else edits.push({ resource, textEdit: toTextEdit(e), versionId: undefined });
+			const textEdit = 'snippet' in e ? { range: toMonacoRange(e.range), text: e.snippet.value, insertAsSnippet: true } : toTextEdit(e);
+			edits.push({ resource, textEdit, versionId: undefined });
 		}
 	};
 	if (edit.documentChanges) {

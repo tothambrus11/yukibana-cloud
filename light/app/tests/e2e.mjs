@@ -267,6 +267,7 @@ async function run(language, c) {
 	}
 
 	if (language === 'javascript') await settings(page, check);
+	if (language === 'javascript') await snippetEdit(page, check);
 	if (language === 'web') await previewing(page, check);
 	if (language === 'web') await webServices(page, check);
 	if (language === 'web') check(!requests.some((u) => /\/(p5-|packages-p5-(global-)?)[\d.]+\.js(on)?$/.test(u)), 'a web project that does not use p5 downloads nothing of p5.js');
@@ -971,6 +972,70 @@ async function kotlinImport(page, check) {
 	}
 	await page.keyboard.press('Escape');
 	if (text !== null) await setText(page, path, text);
+}
+
+/**
+ * A snippet edit in a workspace edit (LSP 3.18's SnippetTextEdit, which the
+ * client asks servers for) goes through the app's bulk edit service
+ * (src/lib/workspace-edits.ts): in the focused editor it is inserted as a
+ * snippet, its first tab stop selected and Tab going to the next; the same
+ * edit with a plain edit is one undo step. The edit comes from a code
+ * action registered here, which Monaco applies as any code action's.
+ */
+async function snippetEdit(page, check) {
+	await openFile(page, 'main.js');
+	const before = await modelText(page, 'main.js');
+	const applied = await page.evaluate(async () => {
+		const { monaco } = globalThis;
+		const editor = monaco.editor.getEditors().find((e) => e.getModel()?.uri.path === '/workspace/main.js');
+		if (!editor) return null;
+		const model = editor.getModel();
+		const end = model.getFullModelRange().getEndPosition();
+		const at = { startLineNumber: end.lineNumber, startColumn: end.column, endLineNumber: end.lineNumber, endColumn: end.column };
+		const top = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 };
+		const kind = 'refactor.e2e.snippet';
+		const provider = monaco.languages.registerCodeActionProvider(model.getLanguageId(), {
+			provideCodeActions: () => ({
+				actions: [
+					{
+						title: 'Insert a constant',
+						kind,
+						edit: {
+							edits: [
+								{ resource: model.uri, textEdit: { range: top, text: '// above\n' }, versionId: undefined },
+								{ resource: model.uri, textEdit: { range: at, text: '\nconst ${1:answer} = ${2:42};\n', insertAsSnippet: true }, versionId: undefined },
+							],
+						},
+					},
+				],
+				dispose() {},
+			}),
+		});
+		editor.focus();
+		editor.setPosition(end);
+		// Monaco's code action command, as a keybinding with arguments runs it.
+		editor.trigger('e2e', 'editor.action.codeAction', { kind, apply: 'first' });
+		for (let i = 0; i < 50 && !model.getValue().startsWith('// above'); i++) await new Promise((r) => setTimeout(r, 100));
+		provider.dispose();
+		return { selected: model.getValueInRange(editor.getSelection()) };
+	});
+	const after = await modelText(page, 'main.js');
+	check(
+		applied?.selected === 'answer' && after === `// above\n${before}\nconst answer = 42;\n`,
+		`a snippet edit is inserted as a snippet in the focused editor, its first tab stop selected (${JSON.stringify(applied)}, ${JSON.stringify(after?.slice(-40))})`,
+	);
+	await page.keyboard.press('Tab');
+	const second = await page.evaluate(() => {
+		const editor = globalThis.monaco.editor.getEditors().find((e) => e.getModel()?.uri.path === '/workspace/main.js');
+		return editor?.getModel()?.getValueInRange(editor.getSelection()) ?? null;
+	});
+	check(second === '42', `Tab goes to the snippet's next tab stop (${JSON.stringify(second)})`);
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Control+z');
+	await page.waitForTimeout(300);
+	const undone = await modelText(page, 'main.js');
+	check(undone === before, `one Ctrl+Z undoes the plain edit and the snippet together (${JSON.stringify(undone?.slice(0, 40))})`);
+	if (undone !== before) await setText(page, 'main.js', before);
 }
 
 /** Opens a project file from the explorer and waits for its tab. */

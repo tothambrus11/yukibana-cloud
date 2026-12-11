@@ -251,7 +251,8 @@ export interface SymbolInformation {
 
 /**
  * An edit that inserts a snippet with tab stops (`${1:name}`), sent only to
- * a client that offers `snippetEditSupport`, which Yukibana does not.
+ * a client that offers `snippetEditSupport`. Yukibana does: the focused
+ * editor inserts it as a snippet, any other file gets its plain text.
  */
 export interface SnippetTextEdit {
 	range: Range;
