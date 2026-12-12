@@ -1,8 +1,8 @@
 // Writes build/offline.json: every file the app can fetch, sorted into what
 // the service worker precaches when it installs (`shell`), what the app
-// fetches only when a language needs it (`lazy`: Monaco's language services,
-// their workers, grammars, JSON schemas, and licenses/, which the Licences
-// dialog opens) and each pack's files (`packs`).
+// fetches only when a language needs it (`lazy`: the workers of Monaco's
+// HTML, CSS and JSON services, JSON schemas, and licenses/, which the
+// Licences dialog opens) and each pack's files (`packs`).
 // Every entry has its size on disk, its transfer size (its .br sibling's
 // when there is one, which is what serve.py and a good host send) and the
 // sha256 of its bytes.
@@ -27,7 +27,6 @@ import { fileTable, inlineFileTable } from './file-table.mjs';
 
 const app = fileURLToPath(new URL('..', import.meta.url));
 const build = join(app, 'build');
-const viteManifest = JSON.parse(await readFile(join(app, '.svelte-kit/output/client/.vite/manifest.json'), 'utf8'));
 const { version } = JSON.parse(await readFile(join(build, '_app/version.json'), 'utf8'));
 // sha256.json: hashes.json held 20-digit prefixes, which no entry may reuse.
 const hashCachePath = join(app, 'node_modules/.cache/yukibana-offline/sha256.json');
@@ -54,35 +53,16 @@ async function describe(path) {
 	return { path, size, transfer, hash };
 }
 
-// Lazy app files: what Monaco's code imports dynamically (a grammar, a
-// language service's `*Mode.js`), what the app's own code imports
-// dynamically from src/lib (the compiler output views and their grammars,
-// fetched when a view first opens), and whatever only those chunks import,
-// plus the language services' workers. Kit's own dynamic imports (the
-// client entry, the page) are part of starting up, so they stay in the shell.
-const startup = new Set();
-const lazyRoots = [];
-for (const [src, chunk] of Object.entries(viteManifest)) {
-	if (chunk.isDynamicEntry && (src.includes('node_modules/monaco-editor/') || src.startsWith('src/lib/'))) lazyRoots.push(src);
-	else if (chunk.isEntry || chunk.isDynamicEntry) startup.add(src);
-}
-const closure = (roots, dynamic) => {
-	const seen = new Set();
-	const visit = (src) => {
-		if (seen.has(src) || !viteManifest[src]) return;
-		seen.add(src);
-		const chunk = viteManifest[src];
-		for (const next of [...(chunk.imports ?? []), ...(dynamic ? chunk.dynamicImports ?? [] : [])]) visit(next);
-	};
-	roots.forEach(visit);
-	const files = new Set();
-	for (const src of seen) for (const f of [viteManifest[src].file, ...(viteManifest[src].css ?? []), ...(viteManifest[src].assets ?? [])]) files.add(f);
-	return files;
-};
-const startupFiles = closure([...startup], false);
-const lazyFiles = new Set([...closure(lazyRoots, true)].filter((f) => !startupFiles.has(f)));
+// Lazy app files: the language services' workers (megabytes, and only an
+// HTML, CSS or JSON file needs one), JSON schemas and licences. Every other
+// file of the app is in the shell, the code it imports dynamically too
+// (Monaco's grammars and language services, the compiler output views),
+// some 200 kB in all: a page runs the build its worker cached, and after a
+// deploy the host no longer has that build's files, so a dynamic import
+// the worker had not cached failed. A TypeScript file opened in a tab of
+// the previous build had no grammar: only the language server's semantic
+// tokens were coloured, no keyword or bracket.
 const isLazy = (path) =>
-	lazyFiles.has(path) ||
 	(path.startsWith('_app/immutable/workers/') && !/\/editor\.worker-/.test(path)) ||
 	path.startsWith('schemas/') ||
 	path.startsWith('licenses/');

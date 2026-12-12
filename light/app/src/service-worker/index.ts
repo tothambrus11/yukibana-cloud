@@ -4,10 +4,12 @@
  * Offline: when this worker installs, it precaches the app shell, the files
  * the app needs to start, as the build's file table lists them (written
  * into this script at build time, scripts/offline-manifest.mjs).
+ * The shell is all of the app's code, what it imports dynamically too
+ * (Monaco's grammars): a page of this build runs after the host has moved
+ * to the next one, and must not need a file only that build had.
  * Everything else the table lists is cached the first time it is fetched:
- * the app's lazy files (Monaco's HTML, CSS and JSON services and their
- * workers, grammars, schemas) in this build's app cache, a language pack's
- * files in the pack cache. The page's Download everything fills the same
+ * the app's lazy files (the HTML, CSS and JSON services' workers, schemas)
+ * in this build's app cache, a language pack's files in the pack cache. The page's Download everything fills the same
  * caches ahead of time (offline.svelte.ts). The cache names and
  * offline.json's shape are in src/lib/offline-cache.ts.
  *

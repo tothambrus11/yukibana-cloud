@@ -41,10 +41,17 @@ export function registerServiceWorker(events: ServiceWorkerEvents): void {
 		.catch((e: unknown) => events.report(`The service worker did not register: ${e instanceof Error ? e.message : String(e)}`));
 
 	// A new build took over because this tab asked it to: show it.
-	navigator.serviceWorker.addEventListener('controllerchange', () => {
-		if (!updating) return;
+	const reload = () => {
 		events.beforeReload();
 		location.reload();
+	};
+	navigator.serviceWorker.addEventListener('controllerchange', () => {
+		if (updating) reload();
+		// Another tab took the new build: its worker now serves this page and
+		// has dropped this build's cache, and the host has only the new
+		// build's files, so this page can no longer load what it imports
+		// lazily (a language's grammar). Offer the reload as an update.
+		else if (hadController) events.updateReady(reload);
 	});
 
 	if (crossOriginIsolated) {

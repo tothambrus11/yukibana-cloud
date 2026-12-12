@@ -30,7 +30,7 @@ export interface OfflineManifest {
 	version: string;
 	/** What the app needs to start: precached when the service worker installs. */
 	shell: OfflineFile[];
-	/** App files fetched only when a language needs them (Monaco's language services, grammars, schemas). */
+	/** App files fetched only when a language needs them (the HTML, CSS and JSON services' workers, schemas, licences). */
 	lazy: OfflineFile[];
 	/** Each pack's files, by pack directory. */
 	packs: Record<string, OfflineFile[]>;

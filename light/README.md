@@ -336,13 +336,16 @@ manifest has maskable icons and the window colour of each theme). Its
 service worker (`app/src/service-worker/index.ts`) does three things:
 
 * **Precaches the app shell when it installs**: the files the app needs to
-  start, 1.2 MB, and nothing else. Until now it also precached every file of
+  start and the code it imports later (Monaco's grammars, the compiler
+  output views), 1.6 MB, and nothing else. The lazy code is in it because a
+  tab keeps running its build after the host has moved to the next one: a
+  grammar it had not cached could no longer be fetched, and a TypeScript
+  file opened then had no highlighting but the language server's. Until now it also precached every file of
   `static/`, which means every pack and its `.br` and `.gz` copies: a first
   visit downloaded some 400 MB in the background.
 * **Caches everything else on first use**: a pack's files in the `packs`
-  cache, the app's lazy files (Monaco's HTML, CSS and JSON services and
-  their workers, grammars, schemas; 0.5 MB in all) in the build's app
-  cache. Those are fetched only when a model of their language exists:
+  cache, the app's lazy files (the workers of Monaco's HTML, CSS and JSON
+  services, schemas; 0.5 MB in all) in the build's app cache. Those are fetched only when a model of their language exists:
   a Python session loads no HTML or CSS code at all.
 * **Adds the COOP/COEP isolation headers** to every response, for hosts that
   cannot send them (one reload on the first visit).
@@ -377,14 +380,16 @@ fails to load and is deleted (`app/src/lib/verified-cache.ts`).
 
 | Download | Transfer | Stored |
 | --- | --- | --- |
-| The app (precached) | 1.2 MB | 4.9 MB |
-| The app's lazy files | 0.5 MB | 2.8 MB |
+| The app (precached) | 1.6 MB | 6.1 MB |
+| The app's lazy files | 0.5 MB | 3.1 MB |
 | Every pack (Python 5.9, JavaScript 1.6, C++ 48.5, Swift 48.5, Scala 6.0, Rust 32.5, PHP 7.9, Java 4.4, Kotlin 23.0) | 178 MB | 833 MB |
 
 A new build installs in the background and the top bar offers "New
 version: reload"; until then the tab keeps the build it runs. Its app cache
 replaces the old one, and pack files stay cached across builds unless their
-hash changed, so an update does not download every language again.
+hash changed, so an update does not download every language again. When
+another tab takes the new build, its worker serves this tab too and has
+dropped this build's cache, so this tab offers the same reload.
 
 Limits: the dialog's sizes per language include the 0.5 MB of lazy app
 files every language shares. A pack file that a pack fetches under another
